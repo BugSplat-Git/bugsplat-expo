@@ -52,7 +52,7 @@ final class AttachmentStore {
     if let id = id?.uuidString,
        let entry = Self.loadEntries().first(where: { $0["session"] as? String == id }),
        let saved = entry["paths"] as? [String] {
-      selected = saved
+      selected = saved.map(Self.expandHome)
     }
     lock.unlock()
 
@@ -71,11 +71,26 @@ final class AttachmentStore {
   private func persistLocked() {
     guard let sessionID = sessionID else { return }
     var entries = Self.loadEntries().filter { $0["session"] as? String != sessionID }
-    entries.append(["session": sessionID, "paths": paths])
+    entries.append(["session": sessionID, "paths": paths.map(Self.abbreviateHome)])
     if entries.count > Self.maxSessions {
       entries.removeFirst(entries.count - Self.maxSessions)
     }
     UserDefaults.standard.set(entries, forKey: Self.defaultsKey)
+  }
+
+  // The app's data container path can change between launches (for example
+  // after an app update), so paths inside it are saved relative to it.
+  private static let homePrefix = "~/"
+
+  private static func abbreviateHome(_ path: String) -> String {
+    let home = NSHomeDirectory() + "/"
+    return path.hasPrefix(home) ? homePrefix + path.dropFirst(home.count) : path
+  }
+
+  private static func expandHome(_ path: String) -> String {
+    return path.hasPrefix(homePrefix)
+      ? NSHomeDirectory() + "/" + path.dropFirst(homePrefix.count)
+      : path
   }
 
   private static func loadEntries() -> [[String: Any]] {
@@ -118,9 +133,8 @@ class BugsplatDelegate: NSObject, BugSplatDelegate {
     NSLog("[BugsplatExpo] User cancelled sending crash report")
   }
 
-  // Called while a crash report is processed on the next launch, or on the
-  // hang tracker's queue while the main thread is blocked, so it must not
-  // touch the main thread.
+  // Called from start() on the launch after a crash or fatal hang, with the ID
+  // of the session the report was recorded in.
   @objc(attachmentsForBugSplat:sessionID:)
   func attachments(for bugSplat: BugSplat, sessionID: UUID?) -> [BugSplatAttachment] {
     return attachmentStore.attachments(forSession: sessionID)
