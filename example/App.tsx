@@ -1,4 +1,12 @@
-import { crash, hang, init, nativeAvailable, post } from '@bugsplat/expo';
+import {
+  addAttachment,
+  addCrashReportListener,
+  crash,
+  hang,
+  init,
+  nativeAvailable,
+  post,
+} from '@bugsplat/expo';
 import { version as SDK_VERSION } from '@bugsplat/expo/package.json';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -22,6 +30,7 @@ import {
   getActivity,
   recordActivity,
 } from './src/activity-log';
+import { writeSessionLog } from './src/attachments';
 import { FeedbackSheet } from './src/FeedbackSheet';
 import { COLORS } from './src/theme';
 import { useShake } from './src/use-shake';
@@ -142,9 +151,35 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // Reports from an earlier session upload during init(), so subscribe
+    // first. Emitted on iOS only.
+    const crashReportSub = addCrashReportListener((event) => {
+      switch (event.type) {
+        case 'willSend':
+          setStatusText('Uploading a crash report from an earlier session…');
+          break;
+        case 'sent':
+          setStatusText('Crash report from an earlier session uploaded.');
+          break;
+        case 'failed':
+          setStatusText(`Crash report upload failed: ${event.error}`);
+          break;
+      }
+    });
+
     (async () => {
+      // Attach a per-launch log file to native crash reports (iOS and Android).
+      if (nativeAvailable) {
+        const sessionLog = writeSessionLog(
+          `Launched ${new Date().toISOString()} on ${Platform.OS} ${Platform.Version}\n`
+        );
+        if (sessionLog) addAttachment(sessionLog);
+      }
+
       try {
-        await init(DATABASE, APP_NAME, APP_VERSION);
+        await init(DATABASE, APP_NAME, APP_VERSION, {
+          attributes: { platform: Platform.OS },
+        });
         setConnected(true);
       } catch (e) {
         setConnected(false);
@@ -156,6 +191,8 @@ export default function App() {
       }
       await refreshActivity();
     })();
+
+    return () => crashReportSub.remove();
   }, [refreshActivity]);
 
   useEffect(() => {
@@ -191,7 +228,15 @@ export default function App() {
       await recordActivity('error', `${name} caught`);
       await refreshActivity();
       setStatusText(`Caught: ${name} — app still running`);
-      if (e instanceof Error) post(e).catch(() => {});
+      if (e instanceof Error) {
+        post(e)
+          .then((result) => {
+            if (result.success && result.crashId) {
+              setStatusText(`Caught: ${name} — reported as crash #${result.crashId}`);
+            }
+          })
+          .catch(() => {});
+      }
     }
   }, [refreshActivity]);
 

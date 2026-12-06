@@ -7,13 +7,18 @@ import {
 } from '@bugsplat/react';
 import type {
   BugSplatAttachment,
+  BugSplatCrashReportEvent,
+  BugSplatCrashReportListener,
   BugSplatFeedbackOptions,
   BugSplatFeedbackResult,
   BugSplatInitOptions,
   BugSplatPostOptions,
   BugSplatPostResult,
+  BugSplatSubscription,
 } from './BugsplatExpo.types';
 import BugsplatExpoModule from './BugsplatExpoModule';
+import { installNativeGlobalHandlers, setGlobalHandlersEnabled } from './globalHandlers';
+import { toNativePath, toNativePaths } from './paths';
 
 export const nativeAvailable = BugsplatExpoModule != null;
 
@@ -86,6 +91,9 @@ function withExpoFetchAttachments<T extends BugSplatPostOptions | undefined>(opt
  *
  * A JS client is always initialized so that HTTP-only APIs like
  * {@link postFeedback} work regardless of platform.
+ *
+ * Unless `options.enableGlobalErrorHandlers` is `false`, uncaught JS errors
+ * and unhandled promise rejections are posted automatically.
  */
 export async function init(
   database: string,
@@ -94,21 +102,17 @@ export async function init(
   options?: BugSplatInitOptions
 ): Promise<void> {
   if (nativeAvailable) {
-    await BugsplatExpoModule!.init(database, application, version, options as Record<string, unknown>);
-    initReact({ database, application, version })((client) => {
-      // @ts-expect-error -- accessing private _fetch to inject expo/fetch
-      client._fetch = expoFetch;
-      jsClient = client;
-      applyDefaults(client, options);
-    });
-    return;
+    const nativeOptions = options?.attachments
+      ? { ...options, attachments: toNativePaths(options.attachments) }
+      : options;
+    await BugsplatExpoModule!.init(database, application, version, nativeOptions as Record<string, unknown>);
+  } else {
+    console.warn(
+      '[@bugsplat/expo] Native crash reporting is unavailable (e.g. running in Expo Go). ' +
+      'JS error reporting will use HTTP fallback. ' +
+      'Use a development build to enable full native crash reporting.'
+    );
   }
-
-  console.warn(
-    '[@bugsplat/expo] Native crash reporting is unavailable (e.g. running in Expo Go). ' +
-    'JS error reporting will use HTTP fallback. ' +
-    'Use a development build to enable full native crash reporting.'
-  );
 
   initReact({ database, application, version })((client) => {
     // @ts-expect-error -- accessing private _fetch to inject expo/fetch
@@ -116,6 +120,12 @@ export async function init(
     jsClient = client;
     applyDefaults(client, options);
   });
+
+  const enableGlobalHandlers = options?.enableGlobalErrorHandlers !== false;
+  setGlobalHandlersEnabled(enableGlobalHandlers);
+  if (enableGlobalHandlers) {
+    installNativeGlobalHandlers((error) => post(error));
+  }
 }
 
 /**
@@ -137,7 +147,7 @@ export async function post(
     if (result.error) {
       return { success: false, error: result.error.message };
     }
-    return { success: true };
+    return { success: true, crashId: result.response?.crash_id, url: result.response?.url };
   } catch (e) {
     return { success: false, error: e instanceof Error ? e.message : String(e) };
   }
@@ -164,7 +174,7 @@ export async function postFeedback(
     if (result.error) {
       return { success: false, error: result.error.message };
     }
-    return { success: true, crashId: result.response?.crash_id };
+    return { success: true, crashId: result.response?.crash_id, url: result.response?.url };
   } catch (e) {
     return { success: false, error: e instanceof Error ? e.message : String(e) };
   }
@@ -207,6 +217,48 @@ export function removeAttribute(key: string): void {
   if (jsClient) {
     jsClient.setDefaultAttributes(jsAttributes);
   }
+}
+
+/**
+ * Attach a file to subsequent native crash reports (iOS and Android).
+ * Accepts an absolute path or a `file://` URI. The file is read when the
+ * report is built, so it may not exist yet; missing files are skipped.
+ * Can be called before or after {@link init}. No-op in Expo Go.
+ */
+export function addAttachment(path: string): void {
+  const nativePath = toNativePath(path);
+  if (nativeAvailable) {
+    BugsplatExpoModule!.addAttachment(nativePath);
+    return;
+  }
+  console.warn('[@bugsplat/expo] addAttachment() requires native modules. Use a development build.');
+}
+
+/**
+ * Stop attaching a file to subsequent native crash reports. No-op in Expo Go.
+ */
+export function removeAttachment(path: string): void {
+  const nativePath = toNativePath(path);
+  if (nativeAvailable) {
+    BugsplatExpoModule!.removeAttachment(nativePath);
+  }
+}
+
+/**
+ * Listen for uploads of native crash and hang reports recorded in an earlier
+ * session. Pending reports are uploaded during {@link init}, so add the
+ * listener before calling `init()` to see them.
+ *
+ * Events are emitted on iOS only. On Android and in Expo Go the listener is
+ * never called.
+ */
+export function addCrashReportListener(listener: BugSplatCrashReportListener): BugSplatSubscription {
+  if (!nativeAvailable || typeof BugsplatExpoModule!.addListener !== 'function') {
+    return { remove: () => {} };
+  }
+  return BugsplatExpoModule!.addListener('onCrashReport', (event) => {
+    listener(event as BugSplatCrashReportEvent);
+  });
 }
 
 /**

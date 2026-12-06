@@ -45,6 +45,8 @@ import {
   setUser,
   setAttribute,
   removeAttribute,
+  addAttachment,
+  addCrashReportListener,
   crash,
   hang,
 } from '../BugsplatExpo';
@@ -292,6 +294,44 @@ describe('BugsplatExpo (Expo Go / JS fallback)', () => {
       mockBugSplatInstance.postFeedback.mockRejectedValueOnce(new Error('network error'));
       const result = await postFeedback('subject');
       expect(result).toEqual({ success: false, error: 'network error' });
+    });
+  });
+
+  describe('global error handlers', () => {
+    it('installs the ErrorUtils handler in the JS fallback too', async () => {
+      const previous = jest.fn();
+      let handler: ((error: unknown, isFatal?: boolean) => void) | undefined;
+      (globalThis as any).ErrorUtils = {
+        getGlobalHandler: () => previous,
+        setGlobalHandler: (h: typeof handler) => { handler = h; },
+      };
+      try {
+        await jest.isolateModulesAsync(async () => {
+          const mod = await import('../BugsplatExpo');
+          await mod.init('test-db', 'MyApp', '1.0.0');
+        });
+        const error = new Error('uncaught in Expo Go');
+        handler!(error, false);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(mockBugSplatInstance.post).toHaveBeenCalledWith(error, undefined);
+        expect(previous).toHaveBeenCalledWith(error, false);
+      } finally {
+        delete (globalThis as any).ErrorUtils;
+      }
+    });
+  });
+
+  describe('native-only APIs', () => {
+    it('addAttachment warns and does nothing', () => {
+      addAttachment('/data/log.txt');
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('requires native modules'));
+    });
+
+    it('addCrashReportListener returns a no-op subscription', () => {
+      const listener = jest.fn();
+      const sub = addCrashReportListener(listener);
+      expect(() => sub.remove()).not.toThrow();
+      expect(listener).not.toHaveBeenCalled();
     });
   });
 });

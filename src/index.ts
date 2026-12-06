@@ -7,6 +7,9 @@ export type {
   BugSplatFeedbackOptions,
   BugSplatFeedbackResult,
   BugSplatPluginOptions,
+  BugSplatCrashReportEvent,
+  BugSplatCrashReportListener,
+  BugSplatSubscription,
 } from './BugsplatExpo.types';
 
 export {
@@ -16,6 +19,9 @@ export {
   setUser,
   setAttribute,
   removeAttribute,
+  addAttachment,
+  removeAttachment,
+  addCrashReportListener,
   crash,
   hang,
   nativeAvailable,

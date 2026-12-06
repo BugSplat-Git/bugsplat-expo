@@ -21,7 +21,7 @@ export interface BugSplatInitOptions {
    * Enable native hang detection on iOS (default: true). When enabled,
    * BugSplat-Apple's hang tracker persists a fatal-hang report once the main
    * thread stays unresponsive past `hangDetectionThreshold`, uploaded on
-   * next launch. Requires bugsplat-apple v3.2.0+.
+   * next launch.
    */
   enableHangDetection?: boolean;
   /**
@@ -32,10 +32,24 @@ export interface BugSplatInitOptions {
   hangDetectionThreshold?: number;
   /** Custom key-value attributes to include with crash reports */
   attributes?: Record<string, string>;
-  /** File paths for attachments (native only) */
+  /**
+   * Absolute file paths (or `file://` URIs) to attach to native crash reports
+   * (iOS and Android only). Each file is read when the report is built, and
+   * files that do not exist at that point are skipped. The README describes
+   * when that happens on each platform.
+   */
   attachments?: string[];
   /** Additional description/notes for crash reports */
   description?: string;
+  /**
+   * Report uncaught JS errors and unhandled promise rejections automatically
+   * (default: true). On iOS and Android this installs an `ErrorUtils` global
+   * handler, which posts the error and then calls the handler that was
+   * installed before it, and a Hermes promise rejection tracker. On web it
+   * adds `error` and `unhandledrejection` listeners to `window`. Set to
+   * `false` to install nothing.
+   */
+  enableGlobalErrorHandlers?: boolean;
 }
 
 /**
@@ -46,6 +60,10 @@ export interface BugSplatPostResult {
   success: boolean;
   /** Error message if the post failed */
   error?: string;
+  /** Crash ID assigned to the report, if returned by the server */
+  crashId?: number;
+  /** Link to the report on bugsplat.com, if returned by the server */
+  url?: string;
 }
 
 /**
@@ -58,6 +76,46 @@ export interface BugSplatFeedbackResult {
   error?: string;
   /** Crash ID assigned to the feedback submission, if returned by the server */
   crashId?: number;
+  /** Link to the report on bugsplat.com, if returned by the server */
+  url?: string;
+}
+
+/**
+ * Event emitted while a native crash or hang report from an earlier session
+ * is uploaded. Currently emitted on iOS only.
+ */
+export type BugSplatCrashReportEvent =
+  | {
+      /** The report is about to be uploaded. */
+      type: 'willSend';
+      /** ID of the session the report was recorded in, when known */
+      sessionId?: string;
+    }
+  | {
+      /** The report was uploaded. */
+      type: 'sent';
+      /** ID of the session the report was recorded in, when known */
+      sessionId?: string;
+    }
+  | {
+      /** The upload failed. The report stays on disk and is retried on a later launch. */
+      type: 'failed';
+      /** ID of the session the report was recorded in, when known */
+      sessionId?: string;
+      /** Description of the upload error */
+      error: string;
+    };
+
+/**
+ * Listener for {@link BugSplatCrashReportEvent}s.
+ */
+export type BugSplatCrashReportListener = (event: BugSplatCrashReportEvent) => void;
+
+/**
+ * Handle returned by `addCrashReportListener`. Call `remove()` to stop listening.
+ */
+export interface BugSplatSubscription {
+  remove(): void;
 }
 
 /**
