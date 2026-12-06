@@ -7,6 +7,7 @@ const mockSetDefaultAppKey = jest.fn();
 const mockSetDefaultUser = jest.fn();
 const mockSetDefaultEmail = jest.fn();
 const mockSetDefaultDescription = jest.fn();
+const mockSetDefaultAttributes = jest.fn();
 
 const mockBugSplatInstance = {
   post: mockPost,
@@ -15,7 +16,19 @@ const mockBugSplatInstance = {
   setDefaultUser: mockSetDefaultUser,
   setDefaultEmail: mockSetDefaultEmail,
   setDefaultDescription: mockSetDefaultDescription,
+  setDefaultAttributes: mockSetDefaultAttributes,
 };
+
+// The test environment is node; give the module a window to listen on.
+(globalThis as any).window = new EventTarget();
+
+function dispatch(type: string, props: Record<string, unknown>) {
+  const event = new Event(type);
+  Object.assign(event, props);
+  (globalThis as any).window.dispatchEvent(event);
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 jest.mock('@bugsplat/react', () => ({
   init: jest.fn((_opts: any) => (initializer: any) => initializer(mockBugSplatInstance)),
@@ -28,6 +41,10 @@ import {
   postFeedback,
   setUser,
   setAttribute,
+  removeAttribute,
+  addAttachment,
+  removeAttachment,
+  addCrashReportListener,
   crash,
   hang,
 } from '../BugsplatExpo.web';
@@ -59,6 +76,115 @@ describe('BugsplatExpo (web)', () => {
       expect(mockSetDefaultEmail).toHaveBeenCalledWith('alice@example.com');
       expect(mockSetDefaultDescription).toHaveBeenCalledWith('test desc');
     });
+
+    it('applies options.attributes', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { attributes: { channel: 'beta' } });
+      expect(mockSetDefaultAttributes).toHaveBeenLastCalledWith(
+        expect.objectContaining({ channel: 'beta' })
+      );
+    });
+  });
+
+  describe('global error handlers', () => {
+    beforeAll(async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+    });
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+
+    it('posts errors from window error events', async () => {
+      const error = new Error('uncaught');
+      dispatch('error', { error, message: error.message });
+      await flush();
+      expect(mockPost).toHaveBeenCalledTimes(1);
+      expect(mockPost).toHaveBeenCalledWith(error, undefined);
+    });
+
+    it('posts the message when the error event has no error object', async () => {
+      dispatch('error', { message: 'boom' });
+      await flush();
+      expect(mockPost).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'boom' }),
+        undefined
+      );
+    });
+
+    it('ignores cross-origin "Script error." events', async () => {
+      dispatch('error', { message: 'Script error.' });
+      await flush();
+      expect(mockPost).not.toHaveBeenCalled();
+    });
+
+    it('posts unhandled promise rejections', async () => {
+      const reason = new Error('rejected');
+      dispatch('unhandledrejection', { reason });
+      await flush();
+      expect(mockPost).toHaveBeenCalledWith(reason, undefined);
+    });
+
+    it('wraps non-Error rejection reasons', async () => {
+      dispatch('unhandledrejection', { reason: { code: 42 } });
+      await flush();
+      expect(mockPost).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Unhandled promise rejection: {"code":42}' }),
+        undefined
+      );
+    });
+
+    it('does not throw when posting fails', async () => {
+      mockPost.mockRejectedValueOnce(new Error('network down'));
+      expect(() => dispatch('error', { error: new Error('x') })).not.toThrow();
+      await flush();
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+
+    it('adds the listeners only once across repeated init calls', async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+      await init('test-db', 'MyApp', '1.0.0');
+      jest.clearAllMocks();
+      dispatch('error', { error: new Error('once') });
+      await flush();
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops posting after init with enableGlobalErrorHandlers: false', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { enableGlobalErrorHandlers: false });
+      jest.clearAllMocks();
+      dispatch('error', { error: new Error('ignored') });
+      await flush();
+      expect(mockPost).not.toHaveBeenCalled();
+      await init('test-db', 'MyApp', '1.0.0');
+    });
+
+    it('adds no listeners when the first init opts out', async () => {
+      const fakeWindow = { addEventListener: jest.fn() };
+      const realWindow = (globalThis as any).window;
+      (globalThis as any).window = fakeWindow;
+      try {
+        await jest.isolateModulesAsync(async () => {
+          const web = await import('../BugsplatExpo.web');
+          await web.init('test-db', 'MyApp', '1.0.0', { enableGlobalErrorHandlers: false });
+        });
+        expect(fakeWindow.addEventListener).not.toHaveBeenCalled();
+      } finally {
+        (globalThis as any).window = realWindow;
+      }
+    });
+
+    it('does nothing when there is no window (server rendering)', async () => {
+      const realWindow = (globalThis as any).window;
+      delete (globalThis as any).window;
+      try {
+        await jest.isolateModulesAsync(async () => {
+          const web = await import('../BugsplatExpo.web');
+          await expect(web.init('test-db', 'MyApp', '1.0.0')).resolves.toBeUndefined();
+        });
+      } finally {
+        (globalThis as any).window = realWindow;
+      }
+    });
   });
 
   describe('post', () => {
@@ -72,6 +198,25 @@ describe('BugsplatExpo (web)', () => {
       const result = await post(error);
       expect(result).toEqual({ success: true });
       expect(mockPost).toHaveBeenCalledWith(error, undefined);
+    });
+
+    it('returns the crash ID and report URL from the server response', async () => {
+      mockPost.mockResolvedValueOnce({
+        error: null,
+        response: {
+          crash_id: 123,
+          url: 'https://app.bugsplat.com/v2/crash?database=test-db&id=123',
+          status: 'success',
+          message: 'ok',
+          current_server_time: 0,
+        },
+      });
+      const result = await post(new Error('x'));
+      expect(result).toEqual({
+        success: true,
+        crashId: 123,
+        url: 'https://app.bugsplat.com/v2/crash?database=test-db&id=123',
+      });
     });
 
     it('forwards attachments to bs.post', async () => {
@@ -151,18 +296,71 @@ describe('BugsplatExpo (web)', () => {
     });
   });
 
-  describe('setAttribute', () => {
+  describe('attributes', () => {
     beforeEach(async () => {
       await init('test-db', 'MyApp', '1.0.0');
+      jest.clearAllMocks();
     });
 
-    it('warns that setAttribute is not supported on web', () => {
+    it('pushes the merged map to the client on every change', () => {
+      setAttribute('a', '1');
+      setAttribute('b', '2');
+      expect(mockSetDefaultAttributes).toHaveBeenLastCalledWith(
+        expect.objectContaining({ a: '1', b: '2' })
+      );
+    });
+
+    it('removeAttribute drops only that key', () => {
+      setAttribute('keep', 'yes');
+      setAttribute('drop', 'yes');
+      removeAttribute('drop');
+      const last = mockSetDefaultAttributes.mock.calls.at(-1)[0];
+      expect(last).toHaveProperty('keep', 'yes');
+      expect(last).not.toHaveProperty('drop');
+    });
+
+    it('passes a copy so later changes do not mutate an earlier map', () => {
+      setAttribute('x', '1');
+      const first = mockSetDefaultAttributes.mock.calls.at(-1)[0];
+      setAttribute('y', '2');
+      expect(first).not.toHaveProperty('y');
+    });
+
+    it('does not warn', () => {
       const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
       setAttribute('key', 'value');
-      expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('not supported on web')
-      );
+      removeAttribute('key');
+      expect(warnSpy).not.toHaveBeenCalled();
       warnSpy.mockRestore();
+    });
+
+    it('keeps attributes set before init', async () => {
+      await jest.isolateModulesAsync(async () => {
+        const web = await import('../BugsplatExpo.web');
+        web.setAttribute('early', 'yes');
+        await web.init('test-db', 'MyApp', '1.0.0', {
+          attributes: { fromInit: 'yes' },
+          enableGlobalErrorHandlers: false,
+        });
+      });
+      expect(mockSetDefaultAttributes).toHaveBeenLastCalledWith({ early: 'yes', fromInit: 'yes' });
+    });
+  });
+
+  describe('attachments and crash report events', () => {
+    it('addAttachment warns and does nothing', () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+      addAttachment('/tmp/log.txt');
+      removeAttachment('/tmp/log.txt');
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('not supported on web'));
+      warnSpy.mockRestore();
+    });
+
+    it('addCrashReportListener returns a removable subscription', () => {
+      const listener = jest.fn();
+      const sub = addCrashReportListener(listener);
+      expect(() => sub.remove()).not.toThrow();
+      expect(listener).not.toHaveBeenCalled();
     });
   });
 
@@ -194,6 +392,7 @@ describe('BugsplatExpo (web)', () => {
         description: 'Nothing happens when I tap it',
       });
       expect(result).toEqual({ success: true, crashId: 7 });
+      expect(result.url).toBeUndefined();
       expect(mockPostFeedback).toHaveBeenCalledWith('Login button broken', {
         description: 'Nothing happens when I tap it',
       });

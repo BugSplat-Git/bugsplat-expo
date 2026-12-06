@@ -2,14 +2,25 @@ import type { BugSplat } from '@bugsplat/react';
 import { init as initReact } from '@bugsplat/react';
 
 import type {
+  BugSplatCrashReportListener,
   BugSplatFeedbackOptions,
   BugSplatFeedbackResult,
   BugSplatInitOptions,
   BugSplatPostOptions,
   BugSplatPostResult,
+  BugSplatSubscription,
 } from './BugsplatExpo.types';
+import { installWebGlobalHandlers, setGlobalHandlersEnabled } from './globalHandlers';
 
 let instance: BugSplat | null = null;
+
+// bugsplat-js's setDefaultAttributes replaces the whole map, so the merged
+// attributes live here and are pushed to the client after every change.
+const attributes: Record<string, string> = {};
+
+function pushAttributes(): void {
+  instance?.setDefaultAttributes({ ...attributes });
+}
 
 function getInstance(): BugSplat {
   if (!instance) {
@@ -21,8 +32,10 @@ function getInstance(): BugSplat {
 }
 
 /**
- * Initialize BugSplat crash reporting for web.
- * Creates a BugSplat instance and wires up global error handlers.
+ * Initialize BugSplat error reporting for web.
+ * Creates a BugSplat instance and, unless `options.enableGlobalErrorHandlers`
+ * is `false`, adds `error` and `unhandledrejection` listeners to `window` that
+ * post uncaught errors and unhandled promise rejections.
  */
 export async function init(
   database: string,
@@ -45,7 +58,17 @@ export async function init(
     if (options?.description) {
       client.setDefaultDescription(options.description);
     }
+    if (options?.attributes) {
+      Object.assign(attributes, options.attributes);
+    }
+    pushAttributes();
   });
+
+  const enableGlobalHandlers = options?.enableGlobalErrorHandlers !== false;
+  setGlobalHandlersEnabled(enableGlobalHandlers);
+  if (enableGlobalHandlers) {
+    installWebGlobalHandlers((error) => post(error));
+  }
 }
 
 /**
@@ -64,7 +87,7 @@ export async function post(
     if (result.error) {
       return { success: false, error: result.error.message };
     }
-    return { success: true };
+    return { success: true, crashId: result.response?.crash_id, url: result.response?.url };
   } catch (e) {
     return {
       success: false,
@@ -89,7 +112,7 @@ export async function postFeedback(
     if (result.error) {
       return { success: false, error: result.error.message };
     }
-    return { success: true, crashId: result.response?.crash_id };
+    return { success: true, crashId: result.response?.crash_id, url: result.response?.url };
   } catch (e) {
     return {
       success: false,
@@ -108,22 +131,41 @@ export function setUser(name: string, email: string): void {
 }
 
 /**
- * Set a custom attribute. Note: bugsplat-js does not natively support
- * custom attributes, so this is a no-op on web with a console warning.
+ * Set a custom attribute on subsequent error reports. May be called before
+ * {@link init}; the value is applied when the client is created.
  */
-export function setAttribute(key: string, _value: string): void {
-  console.warn(
-    `[@bugsplat/expo] setAttribute('${key}') is not supported on web.`
-  );
+export function setAttribute(key: string, value: string): void {
+  attributes[key] = value;
+  pushAttributes();
 }
 
 /**
- * Remove a custom attribute. No-op on web.
+ * Remove a custom attribute so it is no longer included in error reports.
  */
 export function removeAttribute(key: string): void {
-  console.warn(
-    `[@bugsplat/expo] removeAttribute('${key}') is not supported on web.`
-  );
+  delete attributes[key];
+  pushAttributes();
+}
+
+/**
+ * Native crash report attachments do not exist on web. No-op with a warning.
+ * Pass `attachments` to {@link post} instead.
+ */
+export function addAttachment(_path: string): void {
+  console.warn('[@bugsplat/expo] addAttachment() is not supported on web. Pass attachments to post() instead.');
+}
+
+/**
+ * No-op on web. See {@link addAttachment}.
+ */
+export function removeAttachment(_path: string): void {}
+
+/**
+ * There are no native crash reports on web, so the listener is never called.
+ * Returns a subscription whose `remove()` does nothing.
+ */
+export function addCrashReportListener(_listener: BugSplatCrashReportListener): BugSplatSubscription {
+  return { remove: () => {} };
 }
 
 /**

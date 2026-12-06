@@ -1,5 +1,6 @@
 import { type BugSplatAttachment } from '@bugsplat/expo';
 import * as DocumentPicker from 'expo-document-picker';
+import { File, Paths } from 'expo-file-system';
 import type { PickedFile } from './attachments.types';
 
 /**
@@ -20,6 +21,21 @@ export async function pickFile(): Promise<PickedFile | null> {
       data: { uri: asset.uri, type: asset.mimeType },
     },
   };
+}
+
+/**
+ * Write a small log file for this launch and return its `file://` URI, to be
+ * attached to native crash reports with `addAttachment()`.
+ */
+export function writeSessionLog(text: string): string | null {
+  try {
+    const file = new File(Paths.document, 'session.log');
+    file.writeSync(text);
+    return file.uri;
+  } catch (e) {
+    console.warn('[BugSplat] failed to write session log:', e);
+    return null;
+  }
 }
 
 /** Build a BugSplat attachment from in-memory log text. */

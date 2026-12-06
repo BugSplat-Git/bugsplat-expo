@@ -10,14 +10,40 @@ jest.mock('expo/fetch', () => ({
   fetch: mockExpoFetch,
 }));
 
+const mockSubscription = { remove: jest.fn() };
 const mockModule = {
   init: jest.fn().mockResolvedValue(undefined),
   setUser: jest.fn(),
   setAttribute: jest.fn(),
   removeAttribute: jest.fn(),
+  addAttachment: jest.fn(),
+  removeAttachment: jest.fn(),
+  addListener: jest.fn().mockReturnValue(mockSubscription),
   crash: jest.fn(),
   hang: jest.fn(),
 };
+
+// React Native's ErrorUtils and Hermes' rejection tracker, as the module sees
+// them at runtime.
+const previousGlobalHandler = jest.fn();
+let installedGlobalHandler: ((error: unknown, isFatal?: boolean) => void) | undefined;
+const mockErrorUtils = {
+  getGlobalHandler: jest.fn(() => previousGlobalHandler),
+  setGlobalHandler: jest.fn((handler: (error: unknown, isFatal?: boolean) => void) => {
+    installedGlobalHandler = handler;
+  }),
+};
+let rejectionTracker:
+  | { onUnhandled: (id: number, rejection: unknown) => void; onHandled: (id: number) => void }
+  | undefined;
+const mockHermesInternal = {
+  hasPromise: () => true,
+  enablePromiseRejectionTracker: jest.fn((options: typeof rejectionTracker) => {
+    rejectionTracker = options;
+  }),
+};
+(globalThis as any).ErrorUtils = mockErrorUtils;
+(globalThis as any).HermesInternal = mockHermesInternal;
 
 jest.mock('../BugsplatExpoModule', () => ({
   __esModule: true,
@@ -54,9 +80,15 @@ import {
   setUser,
   setAttribute,
   removeAttribute,
+  addAttachment,
+  removeAttachment,
+  addCrashReportListener,
   crash,
   hang,
 } from '../BugsplatExpo';
+import { FATAL_REPORT_TIMEOUT_MS } from '../globalHandlers';
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function postedPart(fn: jest.Mock) {
   const options = fn.mock.calls[0][1];
@@ -93,6 +125,18 @@ describe('BugsplatExpo (native)', () => {
       });
     });
 
+    it('converts file:// attachment URIs to paths and drops invalid ones', async () => {
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation();
+      await init('test-db', 'MyApp', '1.0.0', {
+        attachments: ['file:///data/user/0/app/files/My%20Log.txt', '/abs/state.json', 'relative.txt'],
+      });
+      expect(mockModule.init).toHaveBeenCalledWith('test-db', 'MyApp', '1.0.0', {
+        attachments: ['/data/user/0/app/files/My Log.txt', '/abs/state.json'],
+      });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('relative.txt'));
+      warnSpy.mockRestore();
+    });
+
     it('passes options to native init', async () => {
       const options = {
         appKey: 'key123',
@@ -116,6 +160,26 @@ describe('BugsplatExpo (native)', () => {
       const result = await post(error);
       expect(result).toEqual({ success: true });
       expect(mockBugSplatInstance.post).toHaveBeenCalledWith(error, undefined);
+    });
+
+    it('returns the crash ID and report URL from the server response', async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+      mockBugSplatInstance.post.mockResolvedValueOnce({
+        error: null,
+        response: {
+          crash_id: 321,
+          url: 'https://app.bugsplat.com/v2/crash?database=test-db&id=321',
+          status: 'success',
+          message: 'ok',
+          current_server_time: 0,
+        },
+      } as any);
+      const result = await post(new Error('x'));
+      expect(result).toEqual({
+        success: true,
+        crashId: 321,
+        url: 'https://app.bugsplat.com/v2/crash?database=test-db&id=321',
+      });
     });
 
     it('posts a string error by wrapping in Error', async () => {
@@ -324,6 +388,204 @@ describe('BugsplatExpo (native)', () => {
       });
       const result = await postFeedback('subject');
       expect(result).toEqual({ success: false, error: 'server error' });
+    });
+  });
+
+  describe('global error handlers', () => {
+    beforeAll(async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+    });
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+    });
+
+    it('installs the ErrorUtils handler and the Hermes tracker exactly once', async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+      await init('test-db', 'MyApp', '1.0.0');
+      expect(mockErrorUtils.setGlobalHandler).not.toHaveBeenCalled();
+      expect(mockHermesInternal.enablePromiseRejectionTracker).not.toHaveBeenCalled();
+      expect(installedGlobalHandler).toBeDefined();
+      expect(rejectionTracker).toBeDefined();
+    });
+
+    it('posts a non-fatal error and calls the previous handler right away', async () => {
+      const error = new Error('from a timer');
+      installedGlobalHandler!(error, false);
+      expect(previousGlobalHandler).toHaveBeenCalledWith(error, false);
+      await flush();
+      expect(mockBugSplatInstance.post).toHaveBeenCalledWith(error, undefined);
+    });
+
+    it('waits for a fatal error to be posted before calling the previous handler', async () => {
+      let resolvePost!: (value: unknown) => void;
+      mockBugSplatInstance.post.mockReturnValueOnce(
+        new Promise((resolve) => { resolvePost = resolve; }) as any
+      );
+      const error = new Error('fatal');
+      installedGlobalHandler!(error, true);
+      await flush();
+      expect(mockBugSplatInstance.post).toHaveBeenCalledWith(error, undefined);
+      expect(previousGlobalHandler).not.toHaveBeenCalled();
+      resolvePost({ error: null, response: {} });
+      await flush();
+      expect(previousGlobalHandler).toHaveBeenCalledTimes(1);
+      expect(previousGlobalHandler).toHaveBeenCalledWith(error, true);
+    });
+
+    it('calls the previous handler after a timeout if the fatal post hangs', async () => {
+      jest.useFakeTimers();
+      try {
+        mockBugSplatInstance.post.mockReturnValueOnce(new Promise(() => {}) as any);
+        const error = new Error('fatal, offline');
+        installedGlobalHandler!(error, true);
+        expect(previousGlobalHandler).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(FATAL_REPORT_TIMEOUT_MS);
+        expect(previousGlobalHandler).toHaveBeenCalledTimes(1);
+        expect(previousGlobalHandler).toHaveBeenCalledWith(error, true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('still calls the previous handler when posting throws synchronously', async () => {
+      mockBugSplatInstance.post.mockImplementationOnce(() => {
+        throw new Error('post exploded');
+      });
+      const error = new Error('original');
+      expect(() => installedGlobalHandler!(error, true)).not.toThrow();
+      await flush();
+      expect(previousGlobalHandler).toHaveBeenCalledTimes(1);
+      expect(previousGlobalHandler).toHaveBeenCalledWith(error, true);
+    });
+
+    it('does not report again when the handler is re-entered while reporting', async () => {
+      mockBugSplatInstance.post.mockImplementationOnce(() => {
+        installedGlobalHandler!(new Error('nested'), false);
+        return Promise.resolve({ error: null, response: {} });
+      });
+      installedGlobalHandler!(new Error('outer'), false);
+      await flush();
+      expect(mockBugSplatInstance.post).toHaveBeenCalledTimes(1);
+      expect(previousGlobalHandler).toHaveBeenCalledTimes(2);
+    });
+
+    it('wraps thrown non-Error values', async () => {
+      installedGlobalHandler!('a string', false);
+      await flush();
+      expect(mockBugSplatInstance.post).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'a string' }),
+        undefined
+      );
+    });
+
+    it('posts unhandled promise rejections', async () => {
+      const reason = new Error('rejected');
+      rejectionTracker!.onUnhandled(1, reason);
+      await flush();
+      expect(mockBugSplatInstance.post).toHaveBeenCalledWith(reason, undefined);
+      expect(() => rejectionTracker!.onHandled(1)).not.toThrow();
+    });
+
+    it('does not pass rejections to the previous handler outside __DEV__', async () => {
+      rejectionTracker!.onUnhandled(4, new Error('quiet'));
+      await flush();
+      expect(previousGlobalHandler).not.toHaveBeenCalled();
+    });
+
+    it('passes rejections to the previous handler as non-fatal in __DEV__ (LogBox)', async () => {
+      (globalThis as any).__DEV__ = true;
+      let devTracker: typeof rejectionTracker;
+      const devPrevious = jest.fn();
+      const savedErrorUtils = (globalThis as any).ErrorUtils;
+      const savedHermes = (globalThis as any).HermesInternal;
+      (globalThis as any).ErrorUtils = {
+        getGlobalHandler: () => devPrevious,
+        setGlobalHandler: () => {},
+      };
+      (globalThis as any).HermesInternal = {
+        hasPromise: () => true,
+        enablePromiseRejectionTracker: (o: typeof rejectionTracker) => { devTracker = o; },
+      };
+      try {
+        await jest.isolateModulesAsync(async () => {
+          const mod = await import('../BugsplatExpo');
+          await mod.init('test-db', 'MyApp', '1.0.0');
+        });
+        const reason = new Error('dev rejection');
+        devTracker!.onUnhandled(5, reason);
+        await flush();
+        expect(devPrevious).toHaveBeenCalledWith(reason, false);
+        expect(mockBugSplatInstance.post).toHaveBeenCalledWith(reason, undefined);
+      } finally {
+        delete (globalThis as any).__DEV__;
+        (globalThis as any).ErrorUtils = savedErrorUtils;
+        (globalThis as any).HermesInternal = savedHermes;
+      }
+    });
+
+    it('wraps non-Error rejection reasons', async () => {
+      rejectionTracker!.onUnhandled(2, undefined);
+      await flush();
+      expect(mockBugSplatInstance.post).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Unhandled promise rejection: undefined' }),
+        undefined
+      );
+    });
+
+    it('stops posting but keeps chaining after init with enableGlobalErrorHandlers: false', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { enableGlobalErrorHandlers: false });
+      jest.clearAllMocks();
+      const error = new Error('ignored');
+      installedGlobalHandler!(error, true);
+      rejectionTracker!.onUnhandled(3, error);
+      await flush();
+      expect(mockBugSplatInstance.post).not.toHaveBeenCalled();
+      expect(previousGlobalHandler).toHaveBeenCalledWith(error, true);
+      await init('test-db', 'MyApp', '1.0.0');
+    });
+
+    it('installs nothing when the first init opts out', async () => {
+      await jest.isolateModulesAsync(async () => {
+        const mod = await import('../BugsplatExpo');
+        await mod.init('test-db', 'MyApp', '1.0.0', { enableGlobalErrorHandlers: false });
+      });
+      expect(mockErrorUtils.setGlobalHandler).not.toHaveBeenCalled();
+      expect(mockHermesInternal.enablePromiseRejectionTracker).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('attachments', () => {
+    it('forwards absolute paths to native', () => {
+      addAttachment('/data/log.txt');
+      removeAttachment('/data/log.txt');
+      expect(mockModule.addAttachment).toHaveBeenCalledWith('/data/log.txt');
+      expect(mockModule.removeAttachment).toHaveBeenCalledWith('/data/log.txt');
+    });
+
+    it('converts file:// URIs to paths', () => {
+      addAttachment('file:///var/mobile/Documents/a%20b.log');
+      expect(mockModule.addAttachment).toHaveBeenCalledWith('/var/mobile/Documents/a b.log');
+    });
+
+    it('throws on relative paths', () => {
+      expect(() => addAttachment('logs/app.log')).toThrow('absolute file path');
+      expect(mockModule.addAttachment).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('addCrashReportListener', () => {
+    it('subscribes to the native onCrashReport event', () => {
+      const listener = jest.fn();
+      const sub = addCrashReportListener(listener);
+      expect(mockModule.addListener).toHaveBeenCalledWith('onCrashReport', expect.any(Function));
+
+      const forward = mockModule.addListener.mock.calls[0][1];
+      forward({ type: 'failed', sessionId: 'abc', error: 'offline' });
+      expect(listener).toHaveBeenCalledWith({ type: 'failed', sessionId: 'abc', error: 'offline' });
+
+      sub.remove();
+      expect(mockSubscription.remove).toHaveBeenCalled();
     });
   });
 

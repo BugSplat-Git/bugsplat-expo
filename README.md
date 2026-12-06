@@ -116,6 +116,15 @@ await init('your-database', 'YourApp', '1.0.0', {
 });
 ```
 
+### Uncaught Errors and Promise Rejections
+
+`init()` installs handlers that post uncaught JS errors and unhandled promise rejections to BugSplat:
+
+- **iOS and Android** (including Expo Go): an `ErrorUtils` global handler, which posts the error and then calls the handler that was installed before it, and a Hermes promise rejection tracker. For a fatal error the previous handler, which ends the app in a release build, runs once the report is posted or after 3 seconds. A fatal JS error in a release build also produces a native crash report, as before.
+- **Web**: `error` and `unhandledrejection` listeners on `window`.
+
+Rejection tracking needs Hermes, the default engine. To install none of these handlers, pass `enableGlobalErrorHandlers: false` to `init()`.
+
 ### Report Errors
 
 ```typescript
@@ -125,9 +134,11 @@ try {
   riskyOperation();
 } catch (error) {
   const result = await post(error);
-  console.log(result.success ? 'Reported!' : result.error);
+  console.log(result.success ? `Reported as crash ${result.crashId}` : result.error);
 }
 ```
+
+`result.crashId` is the ID BugSplat assigned to the report, and `result.url` links to it when the server returns one.
 
 ### Set User Info
 
@@ -144,6 +155,36 @@ import { setAttribute } from '@bugsplat/expo';
 
 setAttribute('environment', 'production');
 ```
+
+### Attach Files to Crash Reports
+
+```typescript
+import { addAttachment } from '@bugsplat/expo';
+import { File, Paths } from 'expo-file-system';
+
+const log = new File(Paths.document, 'session.log');
+addAttachment(log.uri);
+```
+
+`addAttachment` takes an absolute path or a `file://` URI and can be called before or after `init()`. Files are read when the report is built and skipped if they do not exist. This applies to native crash and hang reports on iOS and Android; to attach files to a report sent with `post()`, use its `attachments` option.
+
+- **iOS**: crash and hang reports are built on the next launch. The files attached are the ones that were configured in the session that crashed, read from the same paths at that point.
+- **Android**: Crashpad copies the files at crash time on Android 11 and earlier. On Android 12 and later the crash is reported from the system tombstone on the next launch, and the files are read then.
+
+### Crash Report Upload Events
+
+```typescript
+import { addCrashReportListener, init } from '@bugsplat/expo';
+
+const subscription = addCrashReportListener((event) => {
+  // event.type is 'willSend', 'sent' or 'failed'
+  console.log(event.type, event.sessionId, event.type === 'failed' ? event.error : '');
+});
+
+await init('your-database', 'YourApp', '1.0.0');
+```
+
+Native crash and hang reports from an earlier session upload during `init()`, so add the listener first. Events are emitted on iOS only; on Android, web and in Expo Go the listener is never called. The events don't include the crash ID or report URL yet, because bugsplat-apple does not pass them to its delegate.
 
 ### Test Crash
 
@@ -349,17 +390,20 @@ Initialize BugSplat crash reporting. Must be called before other functions.
 - `userName?: string` - User name for reports
 - `userEmail?: string` - User email for reports
 - `autoSubmitCrashReport?: boolean` - Auto-submit crashes (iOS only, default: true)
+- `enableHangDetection?: boolean` - Native hang detection (iOS only, default: true)
+- `hangDetectionThreshold?: number` - Seconds before the main thread counts as hung (iOS only, default: 2)
 - `attributes?: Record<string, string>` - Custom key-value attributes
-- `attachments?: string[]` - File paths to attach (native only)
+- `attachments?: string[]` - File paths or `file://` URIs to attach to native crash reports (iOS and Android)
 - `description?: string` - Default description
+- `enableGlobalErrorHandlers?: boolean` - Report uncaught JS errors and unhandled promise rejections (default: true)
 
 ### `post(error, options?)`
 
-Manually report an error. Returns `{ success: boolean, error?: string }`.
+Manually report an error. Returns `{ success: boolean, error?: string, crashId?: number, url?: string }`.
 
 ### `postFeedback(title, options?)`
 
-Submit user feedback. `title` is a short summary (required); `options.description` holds the longer body. Returns `{ success: boolean, error?: string, crashId?: number }`.
+Submit user feedback. `title` is a short summary (required); `options.description` holds the longer body. Returns `{ success: boolean, error?: string, crashId?: number, url?: string }`.
 
 ### `useFeedback()`
 
@@ -373,9 +417,17 @@ React error boundary that reports render errors to BugSplat automatically. Accep
 
 Update user info for subsequent reports.
 
-### `setAttribute(key, value)`
+### `setAttribute(key, value)` / `removeAttribute(key)`
 
-Set a custom attribute. Note: not supported on web.
+Set or remove a custom attribute on subsequent reports.
+
+### `addAttachment(path)` / `removeAttachment(path)`
+
+Add or remove a file to attach to native crash reports (iOS and Android). No-op with a warning on web and in Expo Go.
+
+### `addCrashReportListener(listener)`
+
+Listen for native crash report uploads (iOS only). Returns a subscription with `remove()`.
 
 ### `crash()`
 
@@ -405,7 +457,7 @@ npx expo run:android --variant release
 
 **iOS**: Crash reports are captured at crash time by PLCrashReporter and **uploaded on the next app launch** when `init()` is called again. After triggering a test crash, relaunch the app and call `init()` to upload the pending report.
 
-**Android**: Crash reports are captured and **uploaded immediately at crash time** by the Crashpad handler process.
+**Android**: On Android 11 and earlier, crash reports are captured and **uploaded immediately at crash time** by the Crashpad handler process. On Android 12 and later, native crashes are reported from the system tombstone **on the next app launch** when `init()` is called.
 
 ### Testing Native Hangs (ANRs)
 
