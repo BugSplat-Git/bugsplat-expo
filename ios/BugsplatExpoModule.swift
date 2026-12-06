@@ -1,21 +1,129 @@
 import ExpoModulesCore
 import BugSplat
+import UniformTypeIdentifiers
+
+/// Remembers which files to attach to crash reports, per session.
+///
+/// bugsplat-apple asks for attachments while it processes a pending crash
+/// report, which happens during `start()` on the launch after the crash. The
+/// paths that were configured in the session that crashed are what belong in
+/// that report, so they are saved in UserDefaults keyed by `BugSplat.sessionID`
+/// and looked up again from `attachmentsForBugSplat:sessionID:`. File contents
+/// are read only at that point; files that no longer exist are skipped.
+final class AttachmentStore {
+  private static let defaultsKey = "BugsplatExpo.sessionAttachments"
+  // Pending reports are processed on the very next launch, so only the last
+  // few sessions are ever looked up.
+  private static let maxSessions = 5
+
+  private let lock = NSLock()
+  private var paths: [String] = []
+  private var sessionID: String?
+
+  func add(_ path: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    if !paths.contains(path) {
+      paths.append(path)
+      persistLocked()
+    }
+  }
+
+  func remove(_ path: String) {
+    lock.lock()
+    defer { lock.unlock() }
+    if let index = paths.firstIndex(of: path) {
+      paths.remove(at: index)
+      persistLocked()
+    }
+  }
+
+  /// Called after `start()`, once `BugSplat.sessionID` belongs to this session.
+  func beginSession(_ id: UUID) {
+    lock.lock()
+    defer { lock.unlock() }
+    sessionID = id.uuidString
+    persistLocked()
+  }
+
+  func attachments(forSession id: UUID?) -> [BugSplatAttachment] {
+    lock.lock()
+    var selected = paths
+    if let id = id?.uuidString,
+       let entry = Self.loadEntries().first(where: { $0["session"] as? String == id }),
+       let saved = entry["paths"] as? [String] {
+      selected = saved
+    }
+    lock.unlock()
+
+    return selected.compactMap { path in
+      guard let data = FileManager.default.contents(atPath: path) else {
+        NSLog("[BugsplatExpo] Skipping missing attachment: %@", path)
+        return nil
+      }
+      let url = URL(fileURLWithPath: path)
+      let contentType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
+        ?? "application/octet-stream"
+      return BugSplatAttachment(filename: url.lastPathComponent, attachmentData: data, contentType: contentType)
+    }
+  }
+
+  private func persistLocked() {
+    guard let sessionID = sessionID else { return }
+    var entries = Self.loadEntries().filter { $0["session"] as? String != sessionID }
+    entries.append(["session": sessionID, "paths": paths])
+    if entries.count > Self.maxSessions {
+      entries.removeFirst(entries.count - Self.maxSessions)
+    }
+    UserDefaults.standard.set(entries, forKey: Self.defaultsKey)
+  }
+
+  private static func loadEntries() -> [[String: Any]] {
+    return UserDefaults.standard.array(forKey: defaultsKey) as? [[String: Any]] ?? []
+  }
+}
 
 class BugsplatDelegate: NSObject, BugSplatDelegate {
-  func bugSplatWillSendCrashReport(_ bugSplat: BugSplat) {
+  weak var module: BugsplatExpoModule?
+  let attachmentStore: AttachmentStore
+
+  init(attachmentStore: AttachmentStore) {
+    self.attachmentStore = attachmentStore
+  }
+
+  // Explicit selectors so these match the Objective-C protocol requirements
+  // exactly; an optional requirement with a mismatched Swift name is silently
+  // never called.
+
+  @objc(bugSplatWillSendCrashReport:sessionID:)
+  func bugSplatWillSendCrashReport(_ bugSplat: BugSplat, sessionID: UUID?) {
     NSLog("[BugsplatExpo] Will send crash report")
+    module?.emitCrashReportEvent(type: "willSend", sessionID: sessionID)
   }
 
-  func bugSplatDidFinishSendingCrashReport(_ bugSplat: BugSplat) {
+  @objc(bugSplatDidFinishSendingCrashReport:sessionID:)
+  func bugSplatDidFinishSendingCrashReport(_ bugSplat: BugSplat, sessionID: UUID?) {
     NSLog("[BugsplatExpo] Finished sending crash report")
+    module?.emitCrashReportEvent(type: "sent", sessionID: sessionID)
   }
 
-  func bugSplat(_ bugSplat: BugSplat, didFailWithError error: Error) {
+  @objc(bugSplat:didFailWithError:sessionID:)
+  func bugSplat(_ bugSplat: BugSplat, didFailWithError error: Error, sessionID: UUID?) {
     NSLog("[BugsplatExpo] Failed to send crash report: %@", error.localizedDescription)
+    module?.emitCrashReportEvent(type: "failed", sessionID: sessionID, error: error.localizedDescription)
   }
 
+  @objc(bugSplatWillCancelSendingCrashReport:)
   func bugSplatWillCancelSendingCrashReport(_ bugSplat: BugSplat) {
     NSLog("[BugsplatExpo] User cancelled sending crash report")
+  }
+
+  // Called while a crash report is processed on the next launch, or on the
+  // hang tracker's queue while the main thread is blocked, so it must not
+  // touch the main thread.
+  @objc(attachmentsForBugSplat:sessionID:)
+  func attachments(for bugSplat: BugSplat, sessionID: UUID?) -> [BugSplatAttachment] {
+    return attachmentStore.attachments(forSession: sessionID)
   }
 }
 
@@ -27,10 +135,28 @@ public class BugsplatExpoModule: Module {
   private var userName: String = ""
   private var userEmail: String = ""
   private var attributes: [String: String] = [:]
-  private let bugsplatDelegate = BugsplatDelegate()
+  private let attachmentStore = AttachmentStore()
+  private lazy var bugsplatDelegate: BugsplatDelegate = {
+    let delegate = BugsplatDelegate(attachmentStore: attachmentStore)
+    delegate.module = self
+    return delegate
+  }()
+
+  func emitCrashReportEvent(type: String, sessionID: UUID?, error: String? = nil) {
+    var body: [String: Any] = ["type": type]
+    if let sessionID = sessionID {
+      body["sessionId"] = sessionID.uuidString
+    }
+    if let error = error {
+      body["error"] = error
+    }
+    sendEvent("onCrashReport", body)
+  }
 
   public func definition() -> ModuleDefinition {
     Name("BugsplatExpo")
+
+    Events("onCrashReport")
 
     AsyncFunction("init") { (database: String, application: String, version: String, options: [String: Any]?) in
       self.database = database
@@ -80,9 +206,15 @@ public class BugsplatExpoModule: Module {
             self.attributes[key] = value
           }
         }
+        if let paths = opts["attachments"] as? [String] {
+          for path in paths {
+            self.attachmentStore.add(path)
+          }
+        }
       }
 
       bs.start()
+      self.attachmentStore.beginSession(bs.sessionID)
     }
     // BugSplat-Apple's start() records the calling thread as the main thread for hang
     // reports, so it must run on main rather than Expo's background function queue.
@@ -103,6 +235,14 @@ public class BugsplatExpoModule: Module {
     Function("removeAttribute") { (key: String) in
       self.attributes.removeValue(forKey: key)
       _ = BugSplat.shared().set(nil, for: key)
+    }
+
+    Function("addAttachment") { (path: String) in
+      self.attachmentStore.add(path)
+    }
+
+    Function("removeAttachment") { (path: String) in
+      self.attachmentStore.remove(path)
     }
 
     Function("crash") {

@@ -25,7 +25,8 @@ Pod::Spec.new do |s|
   }
 
   s.prepare_command = <<-CMD
-    BUGSPLAT_APPLE_VERSION="v3.2.0"
+    # bugsplat-apple tags have no "v" prefix from 3.5.0 on.
+    BUGSPLAT_APPLE_VERSION="3.9.0"
     VERSION_SENTINEL="Frameworks/.bugsplat-version"
     mkdir -p Frameworks
     # Re-download when the cached framework is missing OR when the cached
