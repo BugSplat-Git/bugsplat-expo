@@ -84,23 +84,6 @@ function isDev(): boolean {
 }
 
 /**
- * React Native's own rejection tracking options, which show unhandled
- * rejections in LogBox. RN only enables them in development builds, and
- * enabling our tracker replaces them, so we call them ourselves in __DEV__.
- */
-function loadDevRejectionOptions(): Partial<RejectionTrackingOptions> | undefined {
-  if (!isDev()) {
-    return undefined;
-  }
-  try {
-    const mod = require('react-native/Libraries/promiseRejectionTrackingOptions');
-    return (mod?.default ?? mod) as Partial<RejectionTrackingOptions>;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
  * Installs an `ErrorUtils` global handler and, on Hermes, a promise rejection
  * tracker. Returns false if it was already installed.
  */
@@ -111,8 +94,9 @@ export function installNativeGlobalHandlers(report: ReportFn): boolean {
   nativeInstalled = true;
 
   const errorUtils = (globalThis as { ErrorUtils?: ErrorUtilsLike }).ErrorUtils;
+  let previous: GlobalHandler | undefined;
   if (errorUtils && typeof errorUtils.setGlobalHandler === 'function') {
-    const previous = errorUtils.getGlobalHandler?.();
+    previous = errorUtils.getGlobalHandler?.();
     errorUtils.setGlobalHandler((error: unknown, isFatal?: boolean) => {
       let forwarded = false;
       const forward = () => {
@@ -136,24 +120,24 @@ export function installNativeGlobalHandlers(report: ReportFn): boolean {
 
   const hermes = (globalThis as { HermesInternal?: HermesInternalLike }).HermesInternal;
   if (hermes?.hasPromise?.() && typeof hermes.enablePromiseRejectionTracker === 'function') {
-    const devOptions = loadDevRejectionOptions();
+    // React Native enables its own tracker only in development, where it
+    // shows the rejection in LogBox through the default global handler.
+    // Enabling ours replaces it, so in development hand the rejection to that
+    // handler as a non-fatal error to keep the LogBox entry.
+    const dev = isDev();
     hermes.enablePromiseRejectionTracker({
       allRejections: true,
-      onUnhandled: (id, rejection) => {
+      onUnhandled: (_id, rejection) => {
         safeReport(report, rejection, 'Unhandled promise rejection');
-        try {
-          devOptions?.onUnhandled?.(id, rejection);
-        } catch {
-          // LogBox reporting is best effort.
+        if (dev && previous) {
+          try {
+            previous(toError(rejection, 'Uncaught (in promise)'), false);
+          } catch {
+            // LogBox reporting is best effort.
+          }
         }
       },
-      onHandled: (id) => {
-        try {
-          devOptions?.onHandled?.(id);
-        } catch {
-          // LogBox reporting is best effort.
-        }
-      },
+      onHandled: () => {},
     });
   }
 

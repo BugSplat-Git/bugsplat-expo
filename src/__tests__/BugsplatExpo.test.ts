@@ -487,6 +487,43 @@ describe('BugsplatExpo (native)', () => {
       expect(() => rejectionTracker!.onHandled(1)).not.toThrow();
     });
 
+    it('does not pass rejections to the previous handler outside __DEV__', async () => {
+      rejectionTracker!.onUnhandled(4, new Error('quiet'));
+      await flush();
+      expect(previousGlobalHandler).not.toHaveBeenCalled();
+    });
+
+    it('passes rejections to the previous handler as non-fatal in __DEV__ (LogBox)', async () => {
+      (globalThis as any).__DEV__ = true;
+      let devTracker: typeof rejectionTracker;
+      const devPrevious = jest.fn();
+      const savedErrorUtils = (globalThis as any).ErrorUtils;
+      const savedHermes = (globalThis as any).HermesInternal;
+      (globalThis as any).ErrorUtils = {
+        getGlobalHandler: () => devPrevious,
+        setGlobalHandler: () => {},
+      };
+      (globalThis as any).HermesInternal = {
+        hasPromise: () => true,
+        enablePromiseRejectionTracker: (o: typeof rejectionTracker) => { devTracker = o; },
+      };
+      try {
+        await jest.isolateModulesAsync(async () => {
+          const mod = await import('../BugsplatExpo');
+          await mod.init('test-db', 'MyApp', '1.0.0');
+        });
+        const reason = new Error('dev rejection');
+        devTracker!.onUnhandled(5, reason);
+        await flush();
+        expect(devPrevious).toHaveBeenCalledWith(reason, false);
+        expect(mockBugSplatInstance.post).toHaveBeenCalledWith(reason, undefined);
+      } finally {
+        delete (globalThis as any).__DEV__;
+        (globalThis as any).ErrorUtils = savedErrorUtils;
+        (globalThis as any).HermesInternal = savedHermes;
+      }
+    });
+
     it('wraps non-Error rejection reasons', async () => {
       rejectionTracker!.onUnhandled(2, undefined);
       await flush();
