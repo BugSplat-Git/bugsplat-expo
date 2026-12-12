@@ -241,10 +241,10 @@ export default function App() {
   // swallow + log any persistence failure here rather than letting it surface
   // as an unhandled promise rejection.
   const handleFeedbackSubmitted = useCallback(
-    async (title: string) => {
+    async (group: string) => {
       setStatusText('Feedback sent — thank you!');
       try {
-        await recordActivity('feedback', `“${title}”`);
+        await recordActivity('feedback', `“${group}”`);
         await refreshActivity();
       } catch (e) {
         console.warn('[BugSplat] failed to record feedback activity:', e);

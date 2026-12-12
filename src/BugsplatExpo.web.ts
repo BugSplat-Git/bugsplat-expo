@@ -76,16 +76,17 @@ export async function post(
 /**
  * Submit user feedback to BugSplat.
  *
- * @param title Short summary of the feedback (required)
+ * @param group Group to file the feedback under, such as "Bug", "Friction", "Configuration" or
+ *   "Idea" (required). Put the specifics of one report in `options.description`.
  * @param options Optional overrides for user, email, appKey, and description
  */
 export async function postFeedback(
-  title: string,
+  group: string,
   options?: BugSplatFeedbackOptions
 ): Promise<BugSplatFeedbackResult> {
   const bs = getInstance();
   try {
-    const result = await bs.postFeedback(title, options);
+    const result = await bs.postFeedback(group, options);
     if (result.error) {
       return { success: false, error: result.error.message };
     }
