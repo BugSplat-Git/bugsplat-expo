@@ -29,7 +29,7 @@ export interface FeedbackSheetProps {
   /** Dismiss the sheet (close control, backdrop tap, Android back, Close button). */
   onClose: () => void;
   /** Called once after a successful submit so the host can log activity. */
-  onSubmitted: (title: string) => void;
+  onSubmitted: (group: string) => void;
   database: string;
   appName: string;
   appVersion: string;
@@ -94,14 +94,14 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
 
   const [phase, setPhase] = useState<'form' | 'thanks'>('form');
   const [category, setCategory] = useState<Category>('Bug');
-  const [title, setTitle] = useState('');
+  const [group, setGroup] = useState('');
   const [description, setDescription] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [file, setFile] = useState<PickedFile | null>(null);
   const [includeLogs, setIncludeLogs] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [titleInvalid, setTitleInvalid] = useState(false);
+  const [groupInvalid, setGroupInvalid] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [crashId, setCrashId] = useState<number | undefined>(undefined);
   const [copied, setCopied] = useState(false);
@@ -111,14 +111,14 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
     if (!visible) return;
     setPhase('form');
     setCategory('Bug');
-    setTitle('');
+    setGroup('');
     setDescription('');
     setName('');
     setEmail('');
     setFile(null);
     setIncludeLogs(true);
     setSubmitting(false);
-    setTitleInvalid(false);
+    setGroupInvalid(false);
     setErrorText(null);
     setCrashId(undefined);
     setCopied(false);
@@ -135,9 +135,9 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
 
   const onSend = async () => {
     if (submitting) return;
-    const trimmedTitle = title.trim();
-    if (!trimmedTitle) {
-      setTitleInvalid(true);
+    const trimmedGroup = group.trim();
+    if (!trimmedGroup) {
+      setGroupInvalid(true);
       return;
     }
     setSubmitting(true);
@@ -155,7 +155,7 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
         );
       }
 
-      const result = await postFeedback(trimmedTitle, {
+      const result = await postFeedback(trimmedGroup, {
         description: description.trim() || undefined,
         user: name.trim() || undefined,
         email: email.trim() || undefined,
@@ -165,7 +165,7 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
       if (result.success) {
         setCrashId(result.crashId);
         setPhase('thanks');
-        onSubmitted(trimmedTitle);
+        onSubmitted(trimmedGroup);
       } else {
         // Stay on the form with all input intact so the user can retry.
         setErrorText(result.error ?? 'Something went wrong. Please try again.');
@@ -188,9 +188,9 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
   };
 
   const onViewDashboard = () => {
-    // Link straight to the report by id. Feedback reports group by their
-    // (unique) title, so the SDK's infoUrl would resolve to a generic page —
-    // fall back to the database dashboard only when there's no id.
+    // Link straight to the report by id. Feedback reports are filed under a
+    // group, so the SDK's infoUrl would resolve to a generic page. Fall back
+    // to the database dashboard only when there's no id.
     const url = crashId != null
       ? `https://app.bugsplat.com/v2/crash?database=${encodeURIComponent(database)}&id=${crashId}`
       : `https://app.bugsplat.com/v2/dashboard?database=${encodeURIComponent(database)}`;
@@ -210,7 +210,7 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
       ? 'Triggered from the User Feedback card.'
       : 'Triggered by shaking the device.';
 
-  const titleMissing = !title.trim();
+  const groupMissing = !group.trim();
   const footerPad = Math.max(insets.bottom, 16);
 
   return (
@@ -251,23 +251,23 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
                   })}
                 </View>
 
-                {/* Title (required) */}
+                {/* Group (required) */}
                 <View style={styles.labelRow}>
                   <Text style={styles.label}>
-                    Title<Text style={styles.asterisk}> *</Text>
+                    Group<Text style={styles.asterisk}> *</Text>
                   </Text>
                 </View>
                 <TextInput
-                  style={[styles.input, titleInvalid && styles.inputInvalid]}
-                  placeholder="Short summary of your feedback"
+                  style={[styles.input, groupInvalid && styles.inputInvalid]}
+                  placeholder="e.g. Bug, Friction or UX (Menus)"
                   placeholderTextColor={COLORS.textTertiary}
-                  value={title}
+                  value={group}
                   onChangeText={(t) => {
-                    setTitle(t);
-                    if (titleInvalid) setTitleInvalid(false);
+                    setGroup(t);
+                    if (groupInvalid) setGroupInvalid(false);
                   }}
                 />
-                {titleInvalid && <Text style={styles.fieldError}>Title is required.</Text>}
+                {groupInvalid && <Text style={styles.fieldError}>Group is required.</Text>}
 
                 {/* Description */}
                 <View style={styles.labelRow}>
@@ -366,11 +366,11 @@ export function FeedbackSheet(props: FeedbackSheetProps) {
                 <Text style={styles.footerHint}>{triggerHint}</Text>
                 <Pressable
                   onPress={onSend}
-                  disabled={submitting || titleMissing}
+                  disabled={submitting || groupMissing}
                   style={({ pressed }) => [
                     styles.primaryButton,
-                    (submitting || titleMissing) && styles.primaryButtonDisabled,
-                    pressed && !submitting && !titleMissing && styles.primaryButtonPressed,
+                    (submitting || groupMissing) && styles.primaryButtonDisabled,
+                    pressed && !submitting && !groupMissing && styles.primaryButtonPressed,
                   ]}
                 >
                   {submitting ? (
