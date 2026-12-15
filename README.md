@@ -171,6 +171,8 @@ addAttachment(log.uri);
 - **iOS**: crash and hang reports are built on the next launch. The files attached are the ones that were configured in the session that crashed, read from the same paths at that point.
 - **Android**: Crashpad copies the files at crash time on Android 11 and earlier. On Android 12 and later the crash is reported from the system tombstone on the next launch, and the files are read then.
 
+Because of this, write each launch's file to its own path (for example with a timestamp in the name) rather than overwriting one file on startup, or the report for the crashed session will carry the new launch's contents.
+
 ### Crash Report Upload Events
 
 ```typescript

@@ -73,7 +73,17 @@ class BugsplatExpoModule : Module() {
 
       latch.await()
       initError?.let { throw it }
-      initialized = true
+
+      // addAttachment/removeAttachment calls made while initBugSplat ran only
+      // changed the local set, so forward the difference from the snapshot.
+      // Setting initialized under the same lock means later calls forward
+      // their own change instead.
+      synchronized(attachments) {
+        val sent = attach?.toSet() ?: emptySet()
+        sent.filterNot { it in attachments }.forEach { BugSplat.removeAttachment(it) }
+        attachments.filterNot { it in sent }.forEach { BugSplat.addAttachment(it) }
+        initialized = true
+      }
     }
 
     Function("setUser") { name: String, email: String ->
@@ -98,16 +108,20 @@ class BugsplatExpoModule : Module() {
     }
 
     Function("addAttachment") { path: String ->
-      synchronized(attachments) { attachments.add(path) }
-      if (initialized) {
-        BugSplat.addAttachment(path)
+      synchronized(attachments) {
+        attachments.add(path)
+        if (initialized) {
+          BugSplat.addAttachment(path)
+        }
       }
     }
 
     Function("removeAttachment") { path: String ->
-      synchronized(attachments) { attachments.remove(path) }
-      if (initialized) {
-        BugSplat.removeAttachment(path)
+      synchronized(attachments) {
+        attachments.remove(path)
+        if (initialized) {
+          BugSplat.removeAttachment(path)
+        }
       }
     }
 
