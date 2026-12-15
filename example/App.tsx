@@ -220,8 +220,13 @@ export default function App() {
     } catch (e) {
       const causeName =
         e instanceof Error && e.cause instanceof Error ? e.cause.constructor.name : 'unknown';
-      await recordActivity('crashWithCause', `Error caused by ${causeName}`);
-      await refreshActivity();
+      // Logging is best-effort: a storage failure must not stop the report below.
+      try {
+        await recordActivity('crashWithCause', `Error caused by ${causeName}`);
+        await refreshActivity();
+      } catch (logError) {
+        console.warn('[BugSplat] failed to record crash-with-cause activity:', logError);
+      }
       setStatusText(`Caught: Error (cause: ${causeName}) — app still running`);
       if (e instanceof Error) post(e).catch(() => {});
     }
