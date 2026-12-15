@@ -227,12 +227,14 @@ export default function App() {
       } catch (logError) {
         console.warn('[BugSplat] failed to record crash-with-cause activity:', logError);
       }
-      setStatusText(`Caught: Error (cause: ${causeName}) — app still running`);
+      const caught = `Caught: Error (cause: ${causeName}) — app still running`;
+      setStatusText(caught);
       if (e instanceof Error) {
         const showFailure = (reason: unknown) => {
           const message = reason instanceof Error ? reason.message : String(reason);
           console.warn('[BugSplat] crash-with-cause report failed:', message);
-          setStatusText(`Report failed: ${message}`);
+          // Only if nothing newer has replaced this attempt's status.
+          setStatusText((current) => (current === caught ? `Report failed: ${message}` : current));
         };
         post(e)
           .then((result) => {
