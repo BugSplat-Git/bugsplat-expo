@@ -228,7 +228,18 @@ export default function App() {
         console.warn('[BugSplat] failed to record crash-with-cause activity:', logError);
       }
       setStatusText(`Caught: Error (cause: ${causeName}) — app still running`);
-      if (e instanceof Error) post(e).catch(() => {});
+      if (e instanceof Error) {
+        const showFailure = (reason: unknown) => {
+          const message = reason instanceof Error ? reason.message : String(reason);
+          console.warn('[BugSplat] crash-with-cause report failed:', message);
+          setStatusText(`Report failed: ${message}`);
+        };
+        post(e)
+          .then((result) => {
+            if (!result.success) showFailure(result.error ?? 'unknown error');
+          })
+          .catch(showFailure);
+      }
     }
   }, [refreshActivity]);
 
