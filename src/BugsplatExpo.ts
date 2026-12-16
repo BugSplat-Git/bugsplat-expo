@@ -148,11 +148,12 @@ export async function post(
  * Feedback is delivered over HTTP, so this works identically in native builds,
  * Expo Go, and on web.
  *
- * @param title Short summary of the feedback (required)
+ * @param group Group to file the feedback under, such as "Bug", "Friction", "Configuration" or
+ *   "Idea" (required). Put the specifics of one report in `options.description`.
  * @param options Optional overrides for user, email, appKey, and description
  */
 export async function postFeedback(
-  title: string,
+  group: string,
   options?: BugSplatFeedbackOptions
 ): Promise<BugSplatFeedbackResult> {
   if (!jsClient) {
@@ -160,7 +161,7 @@ export async function postFeedback(
   }
 
   try {
-    const result = await jsClient.postFeedback(title, withExpoFetchAttachments(options));
+    const result = await jsClient.postFeedback(group, withExpoFetchAttachments(options));
     if (result.error) {
       return { success: false, error: result.error.message };
     }

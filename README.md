@@ -302,7 +302,7 @@ Imperative API — call from anywhere after `init()`:
 ```typescript
 import { postFeedback } from '@bugsplat/expo';
 
-const result = await postFeedback('Login button broken', {
+const result = await postFeedback('Bug', {
   description: 'Nothing happens when I tap sign in',
 });
 console.log(result.success ? `Feedback #${result.crashId} posted` : result.error);
@@ -321,7 +321,7 @@ function FeedbackForm() {
       title={loading ? 'Sending…' : 'Send feedback'}
       disabled={loading}
       onPress={() =>
-        postFeedback('Login button broken', {
+        postFeedback('Bug', {
           description: 'Nothing happens when I tap sign in',
         })
       }
@@ -357,9 +357,9 @@ Initialize BugSplat crash reporting. Must be called before other functions.
 
 Manually report an error. Returns `{ success: boolean, error?: string }`.
 
-### `postFeedback(title, options?)`
+### `postFeedback(group, options?)`
 
-Submit user feedback. `title` is a short summary (required); `options.description` holds the longer body. Returns `{ success: boolean, error?: string, crashId?: number }`.
+Submit user feedback. `group` is the group to file the report under (required), such as `Bug`, `Friction`, `Configuration` or `Idea`, or a narrower one such as `UX (Menus)`. `options.description` holds the specifics of one report. Returns `{ success: boolean, error?: string, crashId?: number }`.
 
 ### `useFeedback()`
 
