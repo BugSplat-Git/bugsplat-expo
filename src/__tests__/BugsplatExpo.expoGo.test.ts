@@ -15,6 +15,19 @@ jest.mock('../BugsplatExpoModule', () => ({
   default: null,
 }));
 
+jest.mock('react-native', () => ({
+  Platform: {
+    OS: 'android',
+    constants: {
+      Release: '14',
+      Version: 34,
+      Manufacturer: 'Google',
+      Model: 'Pixel 8',
+      reactNativeVersion: { major: 0, minor: 88, patch: 0, prerelease: null },
+    },
+  },
+}));
+
 const mockBugSplatInstance = {
   post: jest.fn().mockResolvedValue({}),
   postFeedback: jest.fn().mockResolvedValue({
@@ -26,6 +39,7 @@ const mockBugSplatInstance = {
   setDefaultEmail: jest.fn(),
   setDefaultDescription: jest.fn(),
   setDefaultAttributes: jest.fn(),
+  setDefaultEnvironment: jest.fn(),
 };
 
 const mockInitReact = jest.fn().mockReturnValue(
@@ -81,6 +95,13 @@ describe('BugsplatExpo (Expo Go / JS fallback)', () => {
         application: 'MyApp',
         version: '1.0.0',
       });
+    });
+
+    it('sets the React Native version, OS and device as the JS client\'s environment', async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+      expect(mockBugSplatInstance.setDefaultEnvironment).toHaveBeenCalledWith(
+        'React Native 0.88.0 Android 14 (API 34); Google Pixel 8'
+      );
     });
 
     it('configures JS client with options', async () => {

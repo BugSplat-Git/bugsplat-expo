@@ -338,6 +338,8 @@ function FeedbackForm() {
 | **Android** | [bugsplat-android](https://github.com/BugSplat-Git/bugsplat-android) (Crashpad) | HTTP POST to `/post/js/` |
 | **Web** | N/A | [bugsplat-js](https://github.com/BugSplat-Git/bugsplat-js) |
 
+Reports posted from JavaScript include an environment that you can search for in BugSplat. On iOS and Android it holds the React Native version, the OS and, on Android, the device: `React Native 0.88.0 iOS 18.1` or `React Native 0.88.0 Android 14 (API 34); Google Pixel 8`. On web it holds the browser and the OS, such as `Chrome 131 Windows`. The environment is sent when the installed `bugsplat` package is 9.3.4 or newer. If your lockfile holds an older version, run `npm update bugsplat`.
+
 ## API
 
 ### `init(database, application, version, options?)`

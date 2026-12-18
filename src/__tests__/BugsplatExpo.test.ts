@@ -24,6 +24,16 @@ jest.mock('../BugsplatExpoModule', () => ({
   default: mockModule,
 }));
 
+jest.mock('react-native', () => ({
+  Platform: {
+    OS: 'ios',
+    constants: {
+      osVersion: '18.1',
+      reactNativeVersion: { major: 0, minor: 88, patch: 0, prerelease: null },
+    },
+  },
+}));
+
 const mockBugSplatInstance = {
   post: jest.fn().mockResolvedValue({ error: null, response: {} }),
   postFeedback: jest.fn().mockResolvedValue({
@@ -35,6 +45,7 @@ const mockBugSplatInstance = {
   setDefaultEmail: jest.fn(),
   setDefaultDescription: jest.fn(),
   setDefaultAttributes: jest.fn(),
+  setDefaultEnvironment: jest.fn(),
 };
 
 const mockInitReact = jest.fn().mockReturnValue(
@@ -91,6 +102,24 @@ describe('BugsplatExpo (native)', () => {
         application: 'MyApp',
         version: '1.0.0',
       });
+    });
+
+    it('sets the React Native version and OS as the JS client\'s environment', async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+      expect(mockBugSplatInstance.setDefaultEnvironment).toHaveBeenCalledWith(
+        'React Native 0.88.0 iOS 18.1'
+      );
+    });
+
+    it('initializes with a bugsplat version that has no setDefaultEnvironment', async () => {
+      const { setDefaultEnvironment } = mockBugSplatInstance;
+      delete (mockBugSplatInstance as any).setDefaultEnvironment;
+      try {
+        await init('test-db', 'MyApp', '1.0.0', { appKey: 'key123' });
+        expect(mockBugSplatInstance.setDefaultAppKey).toHaveBeenCalledWith('key123');
+      } finally {
+        mockBugSplatInstance.setDefaultEnvironment = setDefaultEnvironment;
+      }
     });
 
     it('passes options to native init', async () => {

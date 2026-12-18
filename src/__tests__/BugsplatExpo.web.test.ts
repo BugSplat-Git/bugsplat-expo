@@ -7,6 +7,7 @@ const mockSetDefaultAppKey = jest.fn();
 const mockSetDefaultUser = jest.fn();
 const mockSetDefaultEmail = jest.fn();
 const mockSetDefaultDescription = jest.fn();
+const mockSetDefaultEnvironment = jest.fn();
 
 const mockBugSplatInstance = {
   post: mockPost,
@@ -15,6 +16,7 @@ const mockBugSplatInstance = {
   setDefaultUser: mockSetDefaultUser,
   setDefaultEmail: mockSetDefaultEmail,
   setDefaultDescription: mockSetDefaultDescription,
+  setDefaultEnvironment: mockSetDefaultEnvironment,
 };
 
 jest.mock('@bugsplat/react', () => ({
@@ -45,6 +47,11 @@ describe('BugsplatExpo (web)', () => {
         application: 'MyApp',
         version: '1.0.0',
       });
+    });
+
+    it('keeps the environment bugsplat detects from the browser', async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+      expect(mockSetDefaultEnvironment).not.toHaveBeenCalled();
     });
 
     it('configures options on the instance', async () => {

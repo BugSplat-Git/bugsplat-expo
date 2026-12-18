@@ -14,13 +14,19 @@ import type {
   BugSplatPostResult,
 } from './BugsplatExpo.types';
 import BugsplatExpoModule from './BugsplatExpoModule';
+import { describeEnvironment } from './environment';
 
 export const nativeAvailable = BugsplatExpoModule != null;
 
 let jsClient: BugSplat | null = null;
 const jsAttributes: Record<string, string> = {};
 
+// bugsplat 9.3.4 added `setDefaultEnvironment`; older versions send no environment.
+type EnvironmentClient = { setDefaultEnvironment?: (environment: string) => void };
+
 function applyDefaults(client: BugSplat, options?: BugSplatInitOptions): void {
+  // bugsplat detects no environment in React Native, so describe it from here.
+  (client as BugSplat & EnvironmentClient).setDefaultEnvironment?.(describeEnvironment());
   if (options?.appKey) client.setDefaultAppKey(options.appKey);
   if (options?.userName) client.setDefaultUser(options.userName);
   if (options?.userEmail) client.setDefaultEmail(options.userEmail);
