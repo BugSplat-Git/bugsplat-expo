@@ -345,7 +345,7 @@ Imperative API — call from anywhere after `init()`:
 ```typescript
 import { postFeedback } from '@bugsplat/expo';
 
-const result = await postFeedback('Login button broken', {
+const result = await postFeedback('Bug', {
   description: 'Nothing happens when I tap sign in',
 });
 console.log(result.success ? `Feedback #${result.crashId} posted` : result.error);
@@ -364,7 +364,7 @@ function FeedbackForm() {
       title={loading ? 'Sending…' : 'Send feedback'}
       disabled={loading}
       onPress={() =>
-        postFeedback('Login button broken', {
+        postFeedback('Bug', {
           description: 'Nothing happens when I tap sign in',
         })
       }
@@ -380,6 +380,8 @@ function FeedbackForm() {
 | **iOS** | [bugsplat-apple](https://github.com/BugSplat-Git/bugsplat-apple) (PLCrashReporter) | HTTP POST to `/post/js/` |
 | **Android** | [bugsplat-android](https://github.com/BugSplat-Git/bugsplat-android) (Crashpad) | HTTP POST to `/post/js/` |
 | **Web** | N/A | [bugsplat-js](https://github.com/BugSplat-Git/bugsplat-js) |
+
+Reports posted from JavaScript include an environment that you can search for in BugSplat. On iOS and Android it holds the React Native version, the OS and, on Android, the device: `React Native 0.88.0 iOS 18.1` or `React Native 0.88.0 Android 14 (API 34); Google Pixel 8`. On web it holds the browser and the OS, such as `Chrome 131 Windows`. The environment is sent when the installed `bugsplat` package is 9.3.4 or newer. If your lockfile holds an older version, run `npm update bugsplat`.
 
 ## API
 
@@ -403,9 +405,9 @@ Initialize BugSplat crash reporting. Must be called before other functions.
 
 Manually report an error. Returns `{ success: boolean, error?: string, crashId?: number, url?: string }`.
 
-### `postFeedback(title, options?)`
+### `postFeedback(group, options?)`
 
-Submit user feedback. `title` is a short summary (required); `options.description` holds the longer body. Returns `{ success: boolean, error?: string, crashId?: number, url?: string }`.
+Submit user feedback. `group` is the group to file the report under (required), such as `Bug`, `Friction`, `Configuration` or `Idea`, or a narrower one such as `UX (Menus)`. `options.description` holds the specifics of one report. Returns `{ success: boolean, error?: string, crashId?: number, url?: string }`.
 
 ### `useFeedback()`
 

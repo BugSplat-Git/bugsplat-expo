@@ -17,6 +17,7 @@ import type {
   BugSplatSubscription,
 } from './BugsplatExpo.types';
 import BugsplatExpoModule from './BugsplatExpoModule';
+import { describeEnvironment } from './environment';
 import { installNativeGlobalHandlers, setGlobalHandlersEnabled } from './globalHandlers';
 import { toNativePath, toNativePaths } from './paths';
 
@@ -25,7 +26,12 @@ export const nativeAvailable = BugsplatExpoModule != null;
 let jsClient: BugSplat | null = null;
 const jsAttributes: Record<string, string> = {};
 
+// bugsplat 9.3.4 added `setDefaultEnvironment`; older versions send no environment.
+type EnvironmentClient = { setDefaultEnvironment?: (environment: string) => void };
+
 function applyDefaults(client: BugSplat, options?: BugSplatInitOptions): void {
+  // bugsplat detects no environment in React Native, so describe it from here.
+  (client as BugSplat & EnvironmentClient).setDefaultEnvironment?.(describeEnvironment());
   if (options?.appKey) client.setDefaultAppKey(options.appKey);
   if (options?.userName) client.setDefaultUser(options.userName);
   if (options?.userEmail) client.setDefaultEmail(options.userEmail);
@@ -158,11 +164,12 @@ export async function post(
  * Feedback is delivered over HTTP, so this works identically in native builds,
  * Expo Go, and on web.
  *
- * @param title Short summary of the feedback (required)
+ * @param group Group to file the feedback under, such as "Bug", "Friction", "Configuration" or
+ *   "Idea" (required). Put the specifics of one report in `options.description`.
  * @param options Optional overrides for user, email, appKey, and description
  */
 export async function postFeedback(
-  title: string,
+  group: string,
   options?: BugSplatFeedbackOptions
 ): Promise<BugSplatFeedbackResult> {
   if (!jsClient) {
@@ -170,7 +177,7 @@ export async function postFeedback(
   }
 
   try {
-    const result = await jsClient.postFeedback(title, withExpoFetchAttachments(options));
+    const result = await jsClient.postFeedback(group, withExpoFetchAttachments(options));
     if (result.error) {
       return { success: false, error: result.error.message };
     }

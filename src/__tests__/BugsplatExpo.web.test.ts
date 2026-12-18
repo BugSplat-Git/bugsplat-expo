@@ -8,6 +8,7 @@ const mockSetDefaultUser = jest.fn();
 const mockSetDefaultEmail = jest.fn();
 const mockSetDefaultDescription = jest.fn();
 const mockSetDefaultAttributes = jest.fn();
+const mockSetDefaultEnvironment = jest.fn();
 
 const mockBugSplatInstance = {
   post: mockPost,
@@ -17,6 +18,7 @@ const mockBugSplatInstance = {
   setDefaultEmail: mockSetDefaultEmail,
   setDefaultDescription: mockSetDefaultDescription,
   setDefaultAttributes: mockSetDefaultAttributes,
+  setDefaultEnvironment: mockSetDefaultEnvironment,
 };
 
 // The test environment is node; give the module a window to listen on.
@@ -62,6 +64,11 @@ describe('BugsplatExpo (web)', () => {
         application: 'MyApp',
         version: '1.0.0',
       });
+    });
+
+    it('keeps the environment bugsplat detects from the browser', async () => {
+      await init('test-db', 'MyApp', '1.0.0');
+      expect(mockSetDefaultEnvironment).not.toHaveBeenCalled();
     });
 
     it('configures options on the instance', async () => {
