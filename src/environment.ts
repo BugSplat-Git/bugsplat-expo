@@ -51,8 +51,9 @@ function describeReactNative({ constants }: EnvironmentPlatform): string {
   if (!version) {
     return 'React Native';
   }
-  const prerelease = version.prerelease ? `-${version.prerelease}` : '';
-  return `React Native ${version.major}.${version.minor}.${version.patch}${prerelease}`;
+  const { major, minor, patch, prerelease } = version;
+  const suffix = prerelease != null && prerelease !== '' ? `-${prerelease}` : '';
+  return `React Native ${major}.${minor}.${patch}${suffix}`;
 }
 
 function describeOs({ OS, constants }: EnvironmentPlatform): string {

@@ -56,6 +56,17 @@ describe('describeEnvironment', () => {
     expect(describeEnvironment(platform)).toBe('React Native 0.89.0-rc.1 iOS 18.1');
   });
 
+  it('keeps a numeric React Native prerelease of 0', () => {
+    const platform = {
+      OS: 'ios',
+      constants: {
+        osVersion: '18.1',
+        reactNativeVersion: { major: 0, minor: 89, patch: 0, prerelease: 0 },
+      },
+    };
+    expect(describeEnvironment(platform)).toBe('React Native 0.89.0-0 iOS 18.1');
+  });
+
   it('names only React Native on a platform it does not know', () => {
     const platform = { OS: 'windows', constants: { osVersion: 10, reactNativeVersion } };
     expect(describeEnvironment(platform)).toBe('React Native 0.88.0');
