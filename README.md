@@ -153,7 +153,7 @@ setUser('Jane Doe', 'jane@example.com');
 ```typescript
 import { setAttribute } from '@bugsplat/expo';
 
-setAttribute('environment', 'production');
+setAttribute('build_type', 'production');
 ```
 
 ### Attach Files to Crash Reports
@@ -383,7 +383,7 @@ function FeedbackForm() {
 
 Reports posted from JavaScript include an environment that you can search for in BugSplat. On iOS and Android it holds the React Native version, the OS and, on Android, the device: `React Native 0.88.0 iOS 18.1` or `React Native 0.88.0 Android 14 (API 34); Google Pixel 8`. On web it holds the browser and the OS, such as `Chrome 131 Windows`. The environment is sent when the installed `bugsplat` package is 9.3.4 or newer. If your lockfile holds an older version, run `npm update bugsplat`.
 
-Native crash and hang reports from iOS include an environment too, with the OS version, build and architecture: `iOS 18.1 (22B83) arm64`. Native crash and hang reports from Android do not.
+Native crash and hang reports include an environment too, with the OS version, build and architecture: `iOS 18.1 (22B83) arm64` or `Android 13 (TE1A.220922.031) arm64-v8a`. Avoid naming one of your own attributes `environment`: on Android 8–11, native crashes would report your value in that field instead.
 
 ## API
 
