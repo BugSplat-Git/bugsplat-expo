@@ -76,13 +76,14 @@ export function addBreadcrumb(message: string, options?: BugSplatBreadcrumbOptio
 }
 
 function commit({ ring, storage, beforeAdd }: Started, breadcrumb: BugSplatBreadcrumb): void {
+  // Read now, because `beforeAdd` can change the breadcrumb.
+  const { timeMs } = breadcrumb;
   adding = true;
   try {
     const result = beforeAdd ? beforeAdd(breadcrumb) : breadcrumb;
     if (result === null) {
       return;
     }
-    const { timeMs } = breadcrumb;
     const { level, category, message, data } = result ?? breadcrumb;
     const kept = plainData(data);
     const rank = levelRank(level);
@@ -119,15 +120,15 @@ export function startBreadcrumbs(
   if (!ring) {
     // After a JavaScript reload, the file already has this run's entries.
     const existing = storage?.readBreadcrumbs();
-    ring = existing
-      ? BreadcrumbRing.restore(existing)
-      : BreadcrumbRing.create({
-          slotCount: SLOT_COUNT,
-          slotSize: SLOT_SIZE,
-          sdk: 'expo',
-          sdkVersion,
-          startMs: Date.now(),
-        });
+    ring =
+      (existing && BreadcrumbRing.restore(existing, SLOT_COUNT, SLOT_SIZE)) ??
+      BreadcrumbRing.create({
+        slotCount: SLOT_COUNT,
+        slotSize: SLOT_SIZE,
+        sdk: 'expo',
+        sdkVersion,
+        startMs: Date.now(),
+      });
   }
   started = { ring, storage, beforeAdd: options.beforeAdd };
   disabled = false;

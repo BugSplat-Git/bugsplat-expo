@@ -109,11 +109,12 @@ describe('beforeAdd', () => {
       beforeAdd: (b) => {
         if (b.message === 'drop') return null;
         if (b.message === 'replace') return { ...b, message: 'replaced', level: 'error' };
-        if (b.message === 'edit') b.message = 'edited';
+        if (b.message === 'edit') Object.assign(b, { message: 'edited', timeMs: NaN });
       },
     });
     ['drop', 'replace', 'edit', 'keep'].forEach((m) => crumbs.addBreadcrumb(m));
     expect(entries()).toMatchObject([{ message: 'replaced', level: 'error' }, { message: 'edited' }, { message: 'keep' }]);
+    expect(entries()[1]!.timeMs).toBeGreaterThan(Date.now() - 5000);
   });
 
   it('drops the breadcrumb when it throws, warns once, and records neither its logs nor its own adds', () => {
@@ -152,6 +153,19 @@ describe('the file on disk', () => {
     crumbs.startBreadcrumbs({}, '1.2.3', storage);
     crumbs.addBreadcrumb('after');
     expect(readBsb(storage.readBreadcrumbs()!).entries.map((e) => e.message)).toEqual(['before', 'after']);
+  });
+});
+
+describe('a damaged file on disk', () => {
+  it.each([0, 300])('is replaced when only %d bytes were written before a reload', (length) => {
+    const storage = makeStorage();
+    let file: Uint8Array | null = new Uint8Array(length);
+    const readBreadcrumbs = () => file;
+    crumbs.startBreadcrumbs({}, '1.2.3', { ...storage, readBreadcrumbs });
+    file = null;
+    crumbs.addBreadcrumb('after');
+    expect(messages()).toEqual(['after']);
+    expect(readBsb(storage.readBreadcrumbs()!).entries).toHaveLength(1);
   });
 });
 
@@ -256,6 +270,17 @@ describe('automatic breadcrumbs', () => {
       { data: { status: 500, api: 'fetch' } },
     ]);
     expect(entries()).toHaveLength(3);
+  });
+
+  it('ignores a request that finishes after network breadcrumbs were turned off', async () => {
+    let finish: (response: unknown) => void = () => {};
+    globalThis.fetch = jest.fn(() => new Promise((resolve) => (finish = resolve))) as any;
+    start();
+    const response = fetch('https://a.test/slow');
+    start({ automatic: { network: false } });
+    finish({ status: 500 });
+    await response;
+    expect(entries()).toEqual([]);
   });
 
   it('turns off one by one', async () => {

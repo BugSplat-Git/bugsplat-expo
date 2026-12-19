@@ -69,7 +69,19 @@ describe('BreadcrumbRing', () => {
     const { ring, add } = make(4, 256, 'expo', '1.0.0');
     add(0, 1, `${'c'.repeat(64)}-a`, 'm');
     add(1, 1, `${'c'.repeat(64)}-b`, 'm');
-    expect(ring.written).toBe(2);
+    add(2, 1, 'c'.repeat(64), 'm');
+    expect(ring.written).toBe(3);
+  });
+
+  it('restores a whole file of the same size only', () => {
+    const { ring, add } = make(4, 128, 'expo', '1.0.0');
+    add(1, 1, 'ui', 'a');
+    const restore = (bytes: Uint8Array) => BreadcrumbRing.restore(bytes, 4, 128);
+    expect(restore(ring.bytes.slice())!.written).toBe(1);
+    expect(restore(new Uint8Array(0))).toBeNull();
+    expect(restore(ring.bytes.slice(0, 300))).toBeNull();
+    expect(restore(new Uint8Array(ring.bytes.length))).toBeNull();
+    expect(BreadcrumbRing.restore(ring.bytes.slice(), 2, 256)).toBeNull();
   });
 
   it('returns every range that changed', () => {

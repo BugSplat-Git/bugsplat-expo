@@ -56,6 +56,10 @@ function note({ method, url }: Target, outcome: Outcome, api: string): void {
 /** Leaves a breadcrumb for each failed `fetch()` and `XMLHttpRequest`. Returns a function that undoes it. */
 export function installNetworkBreadcrumbs(scope: NetworkScope): () => void {
   let active = true;
+  // A request can finish after this was undone.
+  const record: typeof note = (...args) => {
+    if (active) note(...args);
+  };
   // React Native's own fetch() sends an XMLHttpRequest before it returns: record it once.
   let insideFetch = false;
   const undo: (() => void)[] = [() => (active = false)];
@@ -90,13 +94,13 @@ export function installNetworkBreadcrumbs(scope: NetworkScope): () => void {
       const signal = init?.signal ?? (isRequest ? input.signal : undefined);
       return result.then(
         (response) => {
-          note(target, { status: response?.status }, 'fetch');
+          record(target, { status: response?.status }, 'fetch');
           return response;
         },
         (error: unknown) => {
           // The app canceled it.
           if (!signal?.aborted) {
-            note(target, { error: describeError(error) }, 'fetch');
+            record(target, { error: describeError(error) }, 'fetch');
           }
           throw error;
         }
@@ -117,7 +121,7 @@ export function installNetworkBreadcrumbs(scope: NetworkScope): () => void {
       if (active && target && !insideFetch) {
         let done = false;
         const finish = (outcome?: Outcome) => {
-          if (!done && outcome) note(target, outcome, 'xhr');
+          if (!done && outcome) record(target, outcome, 'xhr');
           done = true;
         };
         this.addEventListener('load', () => finish({ status: this.status }));

@@ -102,9 +102,23 @@ export class BreadcrumbRing {
     return ring;
   }
 
-  /** Continues a ring that `create` made in this run, before a JavaScript reload. */
-  static restore(bytes: Uint8Array): BreadcrumbRing {
-    return new BreadcrumbRing(bytes);
+  /**
+   * Continues a ring that `create` made with the same slots in this run, before a JavaScript
+   * reload. Returns null when the file isn't whole, for example because the disk was full.
+   */
+  static restore(bytes: Uint8Array, slotCount: number, slotSize: number): BreadcrumbRing | null {
+    if (bytes.length !== SLOTS_OFFSET + slotCount * slotSize) {
+      return null;
+    }
+    const ring = new BreadcrumbRing(bytes);
+    const { view } = ring;
+    const valid =
+      view.getUint32(124, true) === crc32(bytes.subarray(0, 124)) &&
+      view.getUint32(HEADER_SIZE + 16, true) ===
+        crc32(bytes.subarray(HEADER_SIZE, HEADER_SIZE + 16)) &&
+      ring.slotCount === slotCount &&
+      ring.slotSize === slotSize;
+    return valid ? ring : null;
   }
 
   get written(): number {
@@ -125,8 +139,7 @@ export class BreadcrumbRing {
    */
   add(entry: RingEntry): [start: number, end: number][] {
     const { slotCount, slotSize, written, view } = this;
-    const fullCategory = encoder.encode(entry.category);
-    const category = cut(fullCategory, MAX_CATEGORY_BYTES);
+    const category = cut(encoder.encode(entry.category), MAX_CATEGORY_BYTES);
     const fullMessage = encoder.encode(entry.message);
     let room = slotSize - SLOT_HEADER_SIZE - category.length;
     const message = cut(fullMessage, room);
@@ -154,11 +167,12 @@ export class BreadcrumbRing {
     const used = SLOT_HEADER_SIZE + category.length + message.length + data.length;
 
     // Only whole entries fold: one that lost text can look like another that lost different text.
+    // A category has no flag for that, so any that is long enough to have been cut counts as cut.
     const lastStart = SLOTS_OFFSET + ((written - 1) % slotCount) * slotSize;
     const folds =
       written > 0 &&
       flags === 0 &&
-      category.length === fullCategory.length &&
+      category.length + 3 < MAX_CATEGORY_BYTES &&
       sameBytes(this.bytes.subarray(lastStart + 28, lastStart + slotSize), slot.subarray(28));
 
     const number = folds ? written : written + 1;
