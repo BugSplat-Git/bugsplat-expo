@@ -27,5 +27,5 @@ repositories {
 }
 
 dependencies {
-  implementation 'com.bugsplat:bugsplat-android:1.5.1'
+  implementation 'com.bugsplat:bugsplat-android:1.6.0'
 }

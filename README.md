@@ -383,6 +383,8 @@ function FeedbackForm() {
 
 Reports posted from JavaScript include an environment that you can search for in BugSplat. On iOS and Android it holds the React Native version, the OS and, on Android, the device: `React Native 0.88.0 iOS 18.1` or `React Native 0.88.0 Android 14 (API 34); Google Pixel 8`. On web it holds the browser and the OS, such as `Chrome 131 Windows`. The environment is sent when the installed `bugsplat` package is 9.3.4 or newer. If your lockfile holds an older version, run `npm update bugsplat`.
 
+Native crash and hang reports from iOS include an environment too, with the OS version, build and architecture: `iOS 18.1 (22B83) arm64`. Native crash and hang reports from Android do not.
+
 ## API
 
 ### `init(database, application, version, options?)`
