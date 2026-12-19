@@ -85,6 +85,7 @@ internal object ReplayRecorder {
     Handler(HandlerThread("BugSplatReplay", android.os.Process.THREAD_PRIORITY_BACKGROUND).apply { start() }.looper)
   }
 
+  /** Set while replay is on. The worker thread is only started then. */
   private var run: ReplayStorage.Run? = null
 
   // Worker thread only.
@@ -111,13 +112,15 @@ internal object ReplayRecorder {
   /** Replay is off: deletes every recording. */
   @Synchronized
   fun disable(context: Context) {
-    run = null
-    onWorker {
-      recording = false
-      worker.removeCallbacks(tick)
-      ring?.close()
-      ring = null
-      config = null
+    if (run != null) {
+      run = null
+      onWorker {
+        recording = false
+        worker.removeCallbacks(tick)
+        ring?.close()
+        ring = null
+        config = null
+      }
     }
     ReplayStorage.removeAll(context)
   }
@@ -143,11 +146,13 @@ internal object ReplayRecorder {
    * Stops recording and forgets a pause. For a new JavaScript runtime, which hasn't called
    * `init()` or `pauseReplay()` yet.
    */
+  @Synchronized
   fun reset() {
     synchronized(lock) {
       paused = false
       generation++
     }
+    if (run == null) return
     worker.post {
       recording = false
       worker.removeCallbacks(tick)
@@ -161,11 +166,13 @@ internal object ReplayRecorder {
     }
   }
 
+  @Synchronized
   fun resume() {
     synchronized(lock) {
       if (!paused) return
       paused = false
     }
+    if (run == null) return
     // A full interval passes before the next screenshot.
     worker.post { if (recording) restartTimer() }
   }
