@@ -55,6 +55,11 @@ export function pickFile(): Promise<PickedFile | null> {
   });
 }
 
+/** Native crash report attachments don't exist on web. */
+export function writeSessionLog(_text: string): string | null {
+  return null;
+}
+
 /** Build a BugSplat attachment from in-memory log text. */
 export function buildLogAttachment(filename: string, text: string): BugSplatAttachment {
   return { filename, data: new Blob([text], { type: 'text/plain' }) };
