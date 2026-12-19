@@ -136,8 +136,10 @@ final class ReplayRecorder {
     let timer = Timer(timeInterval: Double(config.intervalMs) / 1000, repeats: true) { [weak self] _ in
       self?.capture()
     }
-    // Common modes, so screenshots are taken while the user scrolls too.
-    RunLoop.main.add(timer, forMode: .common)
+    // Default mode, so no screenshot is taken while the user scrolls: each one blocks the main
+    // thread for about 45 ms on a device, which shows as a stutter. A timer that came due during
+    // the scroll fires when it ends.
+    RunLoop.main.add(timer, forMode: .default)
     self.timer = timer
   }
 

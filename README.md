@@ -219,7 +219,7 @@ What the screenshots show differs a little between platforms:
 
 No screenshots are taken while the app is in the background, and one identical to the last is skipped. The recording takes up to 2 MB on the device with the default options. An earlier run's recording is deleted at a later launch, or at the next launch if replay is off.
 
-On iOS a screenshot has to be taken on the main thread. It took 15 to 30 ms on a simulator, and as much again while an alert is open, so a device may drop a frame or two each second. On Android the main thread is busy for less than a millisecond.
+On iOS a screenshot has to be taken on the main thread. It took about 45 ms on an iPhone 17 Pro Max, so an animation driven from the main thread can stutter once a second. To keep scrolling smooth, no screenshots are taken while the user is scrolling: a crash in the middle of a scroll shows the screen from just before it. On Android the main thread is busy for less than a millisecond.
 
 A replay adds about 25 KB per screenshot to a report, or about 500 KB with the default options. An uncaught error that ends the app has 3 seconds to upload, so on a slow connection a report with a replay can be lost where a smaller one would have been sent.
 
