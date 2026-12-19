@@ -5,7 +5,9 @@ import {
   hang,
   init,
   nativeAvailable,
+  pauseReplay,
   post,
+  resumeReplay,
 } from '@bugsplat/expo';
 import { version as SDK_VERSION } from '@bugsplat/expo/package.json';
 import { useCallback, useEffect, useState } from 'react';
@@ -18,6 +20,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
@@ -142,6 +145,7 @@ export default function App() {
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [statusText, setStatusText] = useState('Shake the device to send feedback anytime.');
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [replayOn, setReplayOn] = useState(true);
   const [nowTick, setNowTick] = useState(Date.now());
 
   const refreshActivity = useCallback(async () => {
@@ -179,6 +183,9 @@ export default function App() {
       try {
         await init(DATABASE, APP_NAME, APP_VERSION, {
           attributes: { platform: Platform.OS },
+          // Experimental. Screenshots show everything in the app, so a real app
+          // pauses replay on screens with personal data.
+          replay: nativeAvailable,
         });
         setConnected(true);
       } catch (e) {
@@ -272,6 +279,12 @@ export default function App() {
     await fire();
   }, []);
 
+  const onToggleReplay = useCallback((on: boolean) => {
+    setReplayOn(on);
+    if (on) resumeReplay();
+    else pauseReplay();
+  }, []);
+
   const onFeedback = useCallback(() => {
     setFeedbackOpen(true);
   }, []);
@@ -359,6 +372,18 @@ export default function App() {
               )}
             </View>
           ))}
+
+          {nativeAvailable && (
+            <View style={styles.card}>
+              <View style={styles.cardText}>
+                <Text style={styles.cardTitle}>Replay (experimental)</Text>
+                <Text style={styles.cardSubtitle}>
+                  {replayOn ? 'Taking a screenshot every second' : 'Paused'}
+                </Text>
+              </View>
+              <Switch value={replayOn} onValueChange={onToggleReplay} />
+            </View>
+          )}
 
           <View style={styles.recentCard}>
             <View style={styles.recentHeader}>

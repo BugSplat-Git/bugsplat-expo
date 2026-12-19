@@ -173,6 +173,58 @@ addAttachment(log.uri);
 
 Because of this, write each launch's file to its own path (for example with a timestamp in the name) rather than overwriting one file on startup, or the report for the crashed session will carry the new launch's contents.
 
+### Replay (experimental)
+
+> **Replay can contain personal data.** It takes screenshots of your app, so it records names, chat, account and payment details, and what people type. It is off by default. Pause it on private screens, or leave it off.
+
+Replay shows what was on screen in the seconds before a crash. With `replay: true`, the SDK takes a screenshot every second, keeps the last 20, and attaches them to crash and error reports as one file, `replay.bsr`. BugSplat plays it on the Crash page. Nothing is uploaded unless a report is sent. Replay works on iOS and Android.
+
+```typescript
+import { init, pauseReplay, resumeReplay } from '@bugsplat/expo';
+
+await init('your-database', 'YourApp', '1.0.0', { replay: true });
+
+pauseReplay();   // before a private screen opens
+resumeReplay();  // after it has closed
+```
+
+Screenshots taken before a pause are kept. You can call `pauseReplay()` before `init()`.
+
+Replay is experimental: its options and the file format may change in a minor release. To change how screenshots are taken, pass an object in place of `true`:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `intervalMs` | `1000` | Milliseconds between screenshots, from 100 to 60,000 |
+| `frameCount` | `20` | Screenshots kept, up to 120 |
+| `slotCapacityKB` | `96` | Space for one screenshot, from 4 to 1024. One that doesn't fit is saved again at a lower quality, and skipped if it still doesn't fit |
+| `maxSize` | `640` | Longer side of a screenshot in pixels, from 64 to 4096 |
+
+| Report | Carries the replay |
+|--------|--------------------|
+| iOS native crashes and fatal hangs | Yes, from the run that crashed |
+| Android native crashes | Yes, from the run that crashed |
+| `post()`, uncaught errors, promise rejections and `ErrorBoundary` | Yes |
+| Android ANRs, and `postFeedback()` | No |
+
+What the screenshots show differs a little between platforms:
+
+| On screen | iOS | Android |
+|-----------|-----|---------|
+| React Native `<Modal>` | Yes | Yes |
+| `Alert.alert()` | Yes | No, the screen behind it is shown |
+| Password fields (`secureTextEntry`) | Left blank | Shown as dots, but Android can briefly show the last character typed |
+| A window marked `FLAG_SECURE`, for example by `expo-screen-capture` | Not applicable | No screenshot is taken |
+| Keyboard, status bar and other apps | No | No |
+| Video, maps, camera and OpenGL views | May be blank | Blank when they use a `SurfaceView` |
+
+No screenshots are taken while the app is in the background, and one identical to the last is skipped. The recording takes up to 2 MB on the device with the default options. An earlier run's recording is deleted at a later launch, or at the next launch if replay is off.
+
+On iOS a screenshot has to be taken on the main thread. It took 15 to 30 ms on a simulator, and as much again while an alert is open, so a device may drop a frame or two each second. On Android the main thread is busy for less than a millisecond.
+
+A replay adds about 25 KB per screenshot to a report, or about 500 KB with the default options. An uncaught error that ends the app has 3 seconds to upload, so on a slow connection a report with a replay can be lost where a smaller one would have been sent.
+
+Replay does nothing in Expo Go and on web, apart from logging one warning. A web page can't take a screenshot of itself without asking the user for permission.
+
 ### Crash Report Upload Events
 
 ```typescript
@@ -402,6 +454,7 @@ Initialize BugSplat crash reporting. Must be called before other functions.
 - `attachments?: string[]` - File paths or `file://` URIs to attach to native crash reports (iOS and Android)
 - `description?: string` - Default description
 - `enableGlobalErrorHandlers?: boolean` - Report uncaught JS errors and unhandled promise rejections (default: true)
+- `replay?: boolean | BugSplatReplayOptions` - Experimental. Attach the last screenshots before a crash, which can contain personal data (iOS and Android, default: false). See [Replay](#replay-experimental)
 
 ### `post(error, options?)`
 
@@ -434,6 +487,10 @@ Add or remove a file to attach to native crash reports (iOS and Android). No-op 
 ### `addCrashReportListener(listener)`
 
 Listen for native crash report uploads (iOS only). Returns a subscription with `remove()`.
+
+### `pauseReplay()` / `resumeReplay()`
+
+Experimental. Stop and restart replay screenshots, for example around a screen with personal data. No-op when replay is off, on web and in Expo Go.
 
 ### `crash()`
 

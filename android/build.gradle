@@ -28,4 +28,6 @@ repositories {
 
 dependencies {
   implementation 'com.bugsplat:bugsplat-android:1.7.0'
+  // The app provides React Native. Replay looks for open <Modal>s, which have their own windows.
+  compileOnly 'com.facebook.react:react-android'
 }

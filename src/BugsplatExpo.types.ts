@@ -6,6 +6,27 @@ export type {
 } from '@bugsplat/react';
 
 /**
+ * How replay takes screenshots. Experimental: these options and the `replay.bsr` format may
+ * change in a minor release.
+ */
+export interface BugSplatReplayOptions {
+  /** Milliseconds between screenshots. Default 1000, from 100 to 60,000. */
+  intervalMs?: number;
+  /**
+   * Screenshots kept: the newest replace the oldest. Default 20, at most 120. Fewer when
+   * `slotCapacityKB` is large, because the recording is at most 16 MiB.
+   */
+  frameCount?: number;
+  /**
+   * Space for one JPEG, in KB. Default 96, from 4 to 1024. A screenshot that doesn't fit is
+   * saved again at a lower quality, and skipped if it still doesn't fit.
+   */
+  slotCapacityKB?: number;
+  /** The longer side of a screenshot, in pixels. Default 640, from 64 to 4096. */
+  maxSize?: number;
+}
+
+/**
  * Options for initializing BugSplat.
  */
 export interface BugSplatInitOptions {
@@ -50,6 +71,14 @@ export interface BugSplatInitOptions {
    * `false` to install nothing.
    */
   enableGlobalErrorHandlers?: boolean;
+  /**
+   * Experimental, default `false`, iOS and Android only. Take a screenshot of the app every
+   * second, keep the last 20 and attach them to crash and error reports.
+   *
+   * Screenshots can contain personal data: they show everything the app has on screen, including
+   * what people type. Call `pauseReplay()` before a private screen opens.
+   */
+  replay?: boolean | BugSplatReplayOptions;
 }
 
 /**

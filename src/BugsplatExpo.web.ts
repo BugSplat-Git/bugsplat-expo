@@ -11,6 +11,7 @@ import type {
   BugSplatSubscription,
 } from './BugsplatExpo.types';
 import { installWebGlobalHandlers, setGlobalHandlersEnabled } from './globalHandlers';
+import { warnReplayUnavailable } from './replay';
 
 let instance: BugSplat | null = null;
 
@@ -43,6 +44,10 @@ export async function init(
   version: string,
   options?: BugSplatInitOptions
 ): Promise<void> {
+  if (options?.replay) {
+    warnReplayUnavailable('on web: a page can\'t take screenshots of itself');
+  }
+
   initReact({ database, application, version })((client) => {
     instance = client;
 
@@ -168,6 +173,16 @@ export function removeAttachment(_path: string): void {}
 export function addCrashReportListener(_listener: BugSplatCrashReportListener): BugSplatSubscription {
   return { remove: () => {} };
 }
+
+/**
+ * Replay is not available on web. No-op.
+ */
+export function pauseReplay(): void {}
+
+/**
+ * Replay is not available on web. No-op.
+ */
+export function resumeReplay(): void {}
 
 /**
  * Trigger a test crash by throwing an unhandled error.

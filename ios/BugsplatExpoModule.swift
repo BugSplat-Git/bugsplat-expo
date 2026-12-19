@@ -137,7 +137,11 @@ class BugsplatDelegate: NSObject, BugSplatDelegate {
   // of the session the report was recorded in.
   @objc(attachmentsForBugSplat:sessionID:)
   func attachments(for bugSplat: BugSplat, sessionID: UUID?) -> [BugSplatAttachment] {
-    return attachmentStore.attachments(forSession: sessionID)
+    var attachments = attachmentStore.attachments(forSession: sessionID)
+    if let replay = ReplayStorage.attachment(forSession: sessionID) {
+      attachments.append(replay)
+    }
+    return attachments
   }
 }
 
@@ -171,6 +175,10 @@ public class BugsplatExpoModule: Module {
     Name("BugsplatExpo")
 
     Events("onCrashReport")
+
+    OnCreate {
+      ReplayRecorder.shared.reset()
+    }
 
     AsyncFunction("init") { (database: String, application: String, version: String, options: [String: Any]?) in
       self.database = database
@@ -229,6 +237,14 @@ public class BugsplatExpoModule: Module {
 
       bs.start()
       self.attachmentStore.beginSession(bs.sessionID)
+
+      if let replay = ReplayRing.Config(options?["replay"] as? [String: Any]) {
+        ReplayStorage.removeAll(except: bs.sessionID)
+        ReplayRecorder.shared.start(replay, sessionID: bs.sessionID)
+      } else {
+        ReplayRecorder.shared.disable()
+        ReplayStorage.removeAll(except: nil)
+      }
     }
     // BugSplat-Apple's start() records the calling thread as the main thread for hang
     // reports, so it must run on main rather than Expo's background function queue.
@@ -259,6 +275,18 @@ public class BugsplatExpoModule: Module {
       self.attachmentStore.remove(path)
     }
 
+    Function("pauseReplay") {
+      ReplayRecorder.shared.pause()
+    }
+
+    Function("resumeReplay") {
+      ReplayRecorder.shared.resume()
+    }
+
+    AsyncFunction("readReplay") { () -> Data? in
+      return ReplayRecorder.shared.read()
+    }
+
     Function("crash") {
       // Force-unwrap of nil — the pattern bugsplat-apple's own samples use.
       // Produces a Swift runtime trap that PLCrashReporter catches and
@@ -281,5 +309,19 @@ public class BugsplatExpoModule: Module {
         Thread.sleep(until: .distantFuture)
       }
     }
+  }
+}
+
+private extension ReplayRing.Config {
+  /// The resolved options from `resolveReplay()` in src/replay.ts, or nil when replay is off.
+  init?(_ options: [String: Any]?) {
+    guard let options = options,
+          let slotCount = options["frameCount"] as? NSNumber,
+          let slotCapacity = options["slotCapacity"] as? NSNumber,
+          let intervalMs = options["intervalMs"] as? NSNumber,
+          let maxSize = options["maxSize"] as? NSNumber else { return nil }
+    self.init(slotCount: slotCount.intValue, slotCapacity: slotCapacity.intValue,
+              intervalMs: intervalMs.intValue, maxSize: maxSize.intValue,
+              sdkVersion: options["sdkVersion"] as? String ?? "")
   }
 }

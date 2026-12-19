@@ -20,6 +20,9 @@ import BugsplatExpoModule from './BugsplatExpoModule';
 import { describeEnvironment } from './environment';
 import { installNativeGlobalHandlers, setGlobalHandlersEnabled } from './globalHandlers';
 import { toNativePath, toNativePaths } from './paths';
+import { REPLAY_FILE, compactReplay, resolveReplay, warnReplayUnavailable } from './replay';
+
+const { version: SDK_VERSION } = require('../package.json') as { version: string };
 
 export const nativeAvailable = BugsplatExpoModule != null;
 
@@ -90,6 +93,31 @@ function withExpoFetchAttachments<T extends BugSplatPostOptions | undefined>(opt
 }
 
 /**
+ * Adds this run's recording to every error report the client posts, from `post()`, the global
+ * handlers and `ErrorBoundary`. Feedback doesn't carry it, as in the other BugSplat SDKs.
+ */
+function attachReplayToPosts(client: BugSplat): void {
+  const originalPost = client.post.bind(client);
+  client.post = async (error, options) => {
+    let replay: Uint8Array | null = null;
+    try {
+      const recording = await BugsplatExpoModule!.readReplay();
+      replay = recording && compactReplay(recording);
+    } catch (e) {
+      console.warn('[@bugsplat/expo] Could not read the replay; reporting without it.', e);
+    }
+    if (!replay) {
+      return originalPost(error, options);
+    }
+    const attachment = toExpoFetchAttachment({ filename: REPLAY_FILE, data: replay });
+    return originalPost(error, {
+      ...options,
+      attachments: [...(options?.attachments ?? []), attachment],
+    });
+  };
+}
+
+/**
  * Initialize BugSplat crash reporting.
  * When native modules are available (dev client / production build), configures
  * the native SDK. When unavailable (e.g. Expo Go), falls back to JS-based
@@ -107,10 +135,15 @@ export async function init(
   version: string,
   options?: BugSplatInitOptions
 ): Promise<void> {
+  const replay = resolveReplay(options?.replay);
   if (nativeAvailable) {
-    const nativeOptions = options?.attachments
-      ? { ...options, attachments: toNativePaths(options.attachments) }
-      : options;
+    const { replay: _replay, ...rest } = options ?? {};
+    const nativeOptions = options && {
+      ...rest,
+      ...(options.attachments && { attachments: toNativePaths(options.attachments) }),
+      // Left out when off: Android can't convert an undefined value.
+      ...(replay && { replay: { ...replay, sdkVersion: SDK_VERSION } }),
+    };
     await BugsplatExpoModule!.init(database, application, version, nativeOptions as Record<string, unknown>);
   } else {
     console.warn(
@@ -118,6 +151,9 @@ export async function init(
       'JS error reporting will use HTTP fallback. ' +
       'Use a development build to enable full native crash reporting.'
     );
+    if (replay) {
+      warnReplayUnavailable('without native modules (e.g. in Expo Go). Use a development build');
+    }
   }
 
   initReact({ database, application, version })((client) => {
@@ -125,6 +161,9 @@ export async function init(
     client._fetch = expoFetch;
     jsClient = client;
     applyDefaults(client, options);
+    if (replay && nativeAvailable) {
+      attachReplayToPosts(client);
+    }
   });
 
   const enableGlobalHandlers = options?.enableGlobalErrorHandlers !== false;
@@ -266,6 +305,27 @@ export function addCrashReportListener(listener: BugSplatCrashReportListener): B
   return BugsplatExpoModule!.addListener('onCrashReport', (event) => {
     listener(event as BugSplatCrashReportEvent);
   });
+}
+
+/**
+ * Experimental. Stop taking replay screenshots, for example before a screen that shows passwords,
+ * account or payment details opens. Screenshots taken before the pause are kept. Can be called
+ * before {@link init}. No-op when replay is off and in Expo Go.
+ */
+export function pauseReplay(): void {
+  if (nativeAvailable) {
+    BugsplatExpoModule!.pauseReplay();
+  }
+}
+
+/**
+ * Experimental. Take replay screenshots again after {@link pauseReplay}, the first one a full
+ * interval from now. No-op when replay is off and in Expo Go.
+ */
+export function resumeReplay(): void {
+  if (nativeAvailable) {
+    BugsplatExpoModule!.resumeReplay();
+  }
 }
 
 /**

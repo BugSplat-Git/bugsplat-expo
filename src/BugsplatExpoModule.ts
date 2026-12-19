@@ -19,6 +19,10 @@ export interface BugsplatExpoNativeModule {
   removeAttribute(key: string): void;
   addAttachment(path: string): void;
   removeAttachment(path: string): void;
+  pauseReplay(): void;
+  resumeReplay(): void;
+  /** The `replay.bsr` of this run, or null when it has no frame yet. */
+  readReplay(): Promise<Uint8Array | null>;
   crash(): void;
   hang(): void;
   addListener(

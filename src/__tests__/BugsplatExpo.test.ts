@@ -19,6 +19,9 @@ const mockModule = {
   addAttachment: jest.fn(),
   removeAttachment: jest.fn(),
   addListener: jest.fn().mockReturnValue(mockSubscription),
+  pauseReplay: jest.fn(),
+  resumeReplay: jest.fn(),
+  readReplay: jest.fn(),
   crash: jest.fn(),
   hang: jest.fn(),
 };
@@ -94,9 +97,14 @@ import {
   addAttachment,
   removeAttachment,
   addCrashReportListener,
+  pauseReplay,
+  resumeReplay,
   crash,
   hang,
 } from '../BugsplatExpo';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { compactReplay } from '../replay';
 import { FATAL_REPORT_TIMEOUT_MS } from '../globalHandlers';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -615,6 +623,77 @@ describe('BugsplatExpo (native)', () => {
 
       sub.remove();
       expect(mockSubscription.remove).toHaveBeenCalled();
+    });
+  });
+
+  describe('replay', () => {
+    const recording = new Uint8Array(readFileSync(join(__dirname, 'fixtures/native-writer.bsr')));
+    const clientPost = mockBugSplatInstance.post;
+
+    afterEach(() => {
+      mockBugSplatInstance.post = clientPost;
+    });
+
+    it('is off by default', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { userName: 'fred', replay: false });
+      expect(mockModule.init.mock.calls[0][3]).not.toHaveProperty('replay');
+      await post(new Error('test'));
+      expect(mockModule.readReplay).not.toHaveBeenCalled();
+      expect(clientPost.mock.calls[0][1]).toBeUndefined();
+    });
+
+    it('passes the resolved options to native', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { replay: { intervalMs: 2000 } });
+      expect(mockModule.init.mock.calls[0][3].replay).toEqual({
+        intervalMs: 2000,
+        frameCount: 20,
+        slotCapacity: 96 * 1024,
+        maxSize: 640,
+        sdkVersion: require('../../package.json').version,
+      });
+    });
+
+    it('attaches the recording to posted errors, after the attachments of the caller', async () => {
+      mockModule.readReplay.mockResolvedValueOnce(recording);
+      await init('test-db', 'MyApp', '1.0.0', { replay: true });
+      await post(new Error('test'), {
+        attachments: [{ filename: 'a.txt', data: new Uint8Array([1]) }],
+      });
+      const { attachments } = clientPost.mock.calls[0][1];
+      expect(attachments.map((a: { filename: string }) => a.filename)).toEqual(['a.txt', 'replay.bsr']);
+      expect(await attachments[1].data.bytes()).toEqual(compactReplay(recording));
+    });
+
+    it('attaches it to errors ErrorBoundary posts, which go straight to the client', async () => {
+      mockModule.readReplay.mockResolvedValueOnce(recording);
+      await init('test-db', 'MyApp', '1.0.0', { replay: true });
+      await mockBugSplatInstance.post(new Error('render'));
+      expect(clientPost.mock.calls[0][1].attachments).toHaveLength(1);
+    });
+
+    it.each([
+      ['there is no frame yet', () => Promise.resolve(null)],
+      ['it cannot be read', () => Promise.reject(new Error('disk'))],
+    ])('posts without it when %s', async (_name, readReplay) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation();
+      mockModule.readReplay.mockImplementationOnce(readReplay);
+      await init('test-db', 'MyApp', '1.0.0', { replay: true });
+      expect((await post(new Error('test'))).success).toBe(true);
+      expect(clientPost.mock.calls[0][1]).toBeUndefined();
+      warn.mockRestore();
+    });
+
+    it('leaves it out of feedback', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { replay: true });
+      await postFeedback('Bug');
+      expect(mockModule.readReplay).not.toHaveBeenCalled();
+    });
+
+    it('forwards pause and resume to native', () => {
+      pauseReplay();
+      expect(mockModule.pauseReplay).toHaveBeenCalledTimes(1);
+      resumeReplay();
+      expect(mockModule.resumeReplay).toHaveBeenCalledTimes(1);
     });
   });
 
