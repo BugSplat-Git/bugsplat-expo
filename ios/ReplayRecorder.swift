@@ -84,12 +84,13 @@ final class ReplayRecorder {
     restartTimer()
   }
 
-  /// Replay is off. Call on the main thread.
+  /// Replay is off. Call on the main thread. Returns once a frame being written is done, so the
+  /// recording can be deleted.
   func disable() {
     timer?.invalidate()
     timer = nil
     config = nil
-    queue.async {
+    queue.sync {
       self.ring?.close()
       self.ring = nil
     }

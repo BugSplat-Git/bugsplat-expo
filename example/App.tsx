@@ -381,7 +381,11 @@ export default function App() {
                   {replayOn ? 'Taking a screenshot every second' : 'Paused'}
                 </Text>
               </View>
-              <Switch value={replayOn} onValueChange={onToggleReplay} />
+              <Switch
+                accessibilityLabel="Record replay"
+                value={replayOn}
+                onValueChange={onToggleReplay}
+              />
             </View>
           )}
 

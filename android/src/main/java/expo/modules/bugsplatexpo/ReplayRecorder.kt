@@ -220,13 +220,22 @@ internal object ReplayRecorder {
           busy = false
         } else {
           copy(layers, maxSize) { frame ->
-            busy = false
-            frame?.let { store(it, time, generation) }
+            // Checked again, because a window can become secure while it is being copied.
+            main.post {
+              val secure = isSecure(layers.map { it.window })
+              worker.post {
+                busy = false
+                if (frame != null && !secure) store(frame, time, generation)
+              }
+            }
           }
         }
       }
     }
   }
+
+  private fun isSecure(windows: List<Window>): Boolean =
+    windows.any { it.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
 
   /**
    * The activity's window, then the windows of open React Native modals, which are dialogs. Null
@@ -239,7 +248,7 @@ internal object ReplayRecorder {
 
     val windows = mutableListOf(activity.window)
     findModals(root, windows)
-    if (windows.any { it.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }) return null
+    if (isSecure(windows)) return null
 
     val origin = IntArray(2).also { root.getLocationOnScreen(it) }
     return windows.map { window ->
