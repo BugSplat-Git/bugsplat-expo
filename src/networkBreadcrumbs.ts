@@ -12,13 +12,18 @@ interface NetworkScope {
   XMLHttpRequest?: { prototype: XMLHttpRequest };
 }
 
+/**
+ * The URL as a URL parser reads it: tabs and newlines anywhere, and spaces and control characters
+ * at either end, are not part of it.
+ */
+function cleanUrl(url: string): string {
+  // eslint-disable-next-line no-control-regex
+  return url.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
+}
+
 /** The URL without its credentials, query string and fragment. */
 export function urlWithoutQuery(url: string): string {
-  // As a URL parser does: tabs and newlines anywhere, and spaces and control characters at
-  // either end, are not part of the URL.
-  // eslint-disable-next-line no-control-regex
-  const cleaned = url.replace(/[\t\n\r]/g, '').replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
-  const base = cleaned.split(/[?#]/)[0]!;
+  const base = cleanUrl(url).split(/[?#]/)[0]!;
   // For http(s) and the like, any run of slashes or backslashes after the scheme, even none, is
   // the start of the host, and either ends it. After another scheme only `//` starts the host.
   const [, prefix = '', authority = '', path] =
@@ -43,7 +48,7 @@ function describeError(error: unknown): string {
 /** Leaves a breadcrumb for a request that failed. Headers and bodies are never read. */
 function note({ method, url }: Target, outcome: Outcome, api: string): void {
   const failed = 'error' in outcome || outcome.status >= 400;
-  if (!failed || /^\s*(data|blob):/i.test(url)) {
+  if (!failed || /^(data|blob):/i.test(cleanUrl(url))) {
     return;
   }
   addBreadcrumb(`Request failed: ${method.toUpperCase()} ${urlWithoutQuery(url)}`, {

@@ -162,6 +162,7 @@ internal object ReplayRecorder {
 
   private fun capture() {
     val maxSize = config?.maxSize ?: return
+    val target = ring ?: return
     val generation = activeGeneration() ?: return
     if (busy) return
     busy = true
@@ -184,7 +185,8 @@ internal object ReplayRecorder {
               val secure = isSecure(layers.map { it.window })
               worker.post {
                 busy = false
-                if (frame != null && !secure) store(frame, time, generation)
+                // Not if `init()` has started another recording, or turned replay off, since.
+                if (frame != null && !secure && target === ring) store(frame, time, generation)
               }
             }
           }

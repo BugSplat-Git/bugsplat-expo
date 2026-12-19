@@ -272,6 +272,15 @@ describe('automatic breadcrumbs', () => {
     expect(entries()).toHaveLength(3);
   });
 
+  it('never records data: and blob: URLs, whose content is in the URL', async () => {
+    globalThis.fetch = jest.fn(() => Promise.reject(new TypeError('failed'))) as any;
+    start();
+    for (const url of ['data:text/plain,secret', ' DA\nta:text/plain,secret', 'blob:https://a.test/1']) {
+      await expect(fetch(url)).rejects.toThrow();
+    }
+    expect(entries()).toEqual([]);
+  });
+
   it('ignores a request that finishes after network breadcrumbs were turned off', async () => {
     let finish: (response: unknown) => void = () => {};
     globalThis.fetch = jest.fn(() => new Promise((resolve) => (finish = resolve))) as any;
