@@ -6,6 +6,72 @@ export type {
 } from '@bugsplat/react';
 
 /**
+ * How replay takes screenshots. Experimental: these options and the `replay.bsr` format may
+ * change in a minor release.
+ */
+export interface BugSplatReplayOptions {
+  /** Milliseconds between screenshots. Default 1000, from 100 to 60,000. */
+  intervalMs?: number;
+  /**
+   * Screenshots kept: the newest replace the oldest. Default 20, at most 120. Fewer when
+   * `slotCapacityKB` is large, because the recording is at most 16 MiB.
+   */
+  frameCount?: number;
+  /**
+   * Space for one JPEG, in KB. Default 96, from 4 to 1024. A screenshot that doesn't fit is
+   * saved again at a lower quality, and skipped if it still doesn't fit.
+   */
+  slotCapacityKB?: number;
+  /** The longer side of a screenshot, in pixels. Default 640, from 64 to 4096. */
+  maxSize?: number;
+}
+
+export type BugSplatBreadcrumbLevel = 'debug' | 'info' | 'warning' | 'error' | 'fatal';
+
+export type BugSplatBreadcrumbData = Record<string, string | number | boolean>;
+
+export interface BugSplatBreadcrumbOptions {
+  /** A short tag such as `navigation`, `ui` or `network`. Default `default`. */
+  category?: string;
+  /** Default `info`. */
+  level?: BugSplatBreadcrumbLevel;
+  data?: BugSplatBreadcrumbData;
+}
+
+/** A breadcrumb as `beforeAdd` sees it. */
+export interface BugSplatBreadcrumb {
+  /** Unix milliseconds. Changing it has no effect. */
+  timeMs: number;
+  level: BugSplatBreadcrumbLevel;
+  category: string;
+  message: string;
+  data?: BugSplatBreadcrumbData;
+}
+
+/**
+ * What breadcrumbs keep. Experimental: these options and the `breadcrumbs.bsb` format may change
+ * in a minor release.
+ */
+export interface BugSplatBreadcrumbsOptions {
+  /** The breadcrumbs the SDK adds by itself, each on by default once breadcrumbs are on. */
+  automatic?: {
+    /** The app goes to the background or returns to the foreground. */
+    lifecycle?: boolean;
+    /** `fetch()` and `XMLHttpRequest` calls that fail or return a status of 400 or more. */
+    network?: boolean;
+    /** Console messages from `logLevel` up, which can contain personal data. */
+    console?: boolean;
+  };
+  /** The lowest level of console message to keep. Default `warning`. */
+  logLevel?: BugSplatBreadcrumbLevel;
+  /**
+   * Change a breadcrumb, or return `null` to drop it. Return nothing to keep it as it is. A
+   * breadcrumb is dropped if this throws.
+   */
+  beforeAdd?: (breadcrumb: BugSplatBreadcrumb) => BugSplatBreadcrumb | null | undefined | void;
+}
+
+/**
  * Options for initializing BugSplat.
  */
 export interface BugSplatInitOptions {
@@ -50,6 +116,23 @@ export interface BugSplatInitOptions {
    * `false` to install nothing.
    */
   enableGlobalErrorHandlers?: boolean;
+  /**
+   * Experimental, default `false`, iOS and Android only. Take a screenshot of the app every
+   * second, keep the last 20 and attach them to crash and error reports.
+   *
+   * Screenshots can contain personal data: they show everything the app has on screen, including
+   * what people type. Call `pauseReplay()` before a private screen opens.
+   */
+  replay?: boolean | BugSplatReplayOptions;
+  /**
+   * Experimental, default `false`. Keep the latest 256 breadcrumbs and attach them to reports: the
+   * ones your app adds with `addBreadcrumb()`, and those the SDK adds for console warnings and
+   * errors, failed requests, and the app going to the background.
+   *
+   * Breadcrumbs can contain personal data, console messages above all. `beforeAdd` can change or
+   * drop any of them.
+   */
+  breadcrumbs?: boolean | BugSplatBreadcrumbsOptions;
 }
 
 /**

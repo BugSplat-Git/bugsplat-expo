@@ -10,7 +10,15 @@ import type {
   BugSplatPostResult,
   BugSplatSubscription,
 } from './BugsplatExpo.types';
+import { startBreadcrumbs, stopBreadcrumbs } from './breadcrumbs';
+import { startBreadcrumbSources, stopBreadcrumbSources } from './breadcrumbSources';
 import { installWebGlobalHandlers, setGlobalHandlersEnabled } from './globalHandlers';
+import { attachRecordings } from './recordings';
+import { warnReplayUnavailable } from './replay';
+
+export { addBreadcrumb } from './breadcrumbs';
+
+const { version: SDK_VERSION } = require('../package.json') as { version: string };
 
 let instance: BugSplat | null = null;
 
@@ -20,6 +28,15 @@ const attributes: Record<string, string> = {};
 
 function pushAttributes(): void {
   instance?.setDefaultAttributes({ ...attributes });
+}
+
+function watchForeground(listener: (foreground: boolean) => void): () => void {
+  if (typeof document === 'undefined') {
+    return () => {};
+  }
+  const onChange = () => listener(document.visibilityState === 'visible');
+  document.addEventListener('visibilitychange', onChange);
+  return () => document.removeEventListener('visibilitychange', onChange);
 }
 
 function getInstance(): BugSplat {
@@ -43,8 +60,18 @@ export async function init(
   version: string,
   options?: BugSplatInitOptions
 ): Promise<void> {
+  if (options?.replay) {
+    warnReplayUnavailable('on web: a page can\'t take screenshots of itself');
+  }
+
+  const breadcrumbs = options?.breadcrumbs === true ? {} : options?.breadcrumbs;
+  // The client keeps the `fetch` it finds here, so its own uploads leave no breadcrumbs.
+  stopBreadcrumbSources();
   initReact({ database, application, version })((client) => {
     instance = client;
+    if (breadcrumbs) {
+      attachRecordings(client, (filename, data) => ({ filename, data }));
+    }
 
     if (options?.appKey) {
       client.setDefaultAppKey(options.appKey);
@@ -63,6 +90,13 @@ export async function init(
     }
     pushAttributes();
   });
+
+  if (breadcrumbs) {
+    startBreadcrumbs(breadcrumbs, SDK_VERSION);
+    startBreadcrumbSources(breadcrumbs, watchForeground);
+  } else {
+    stopBreadcrumbs();
+  }
 
   const enableGlobalHandlers = options?.enableGlobalErrorHandlers !== false;
   setGlobalHandlersEnabled(enableGlobalHandlers);
@@ -168,6 +202,16 @@ export function removeAttachment(_path: string): void {}
 export function addCrashReportListener(_listener: BugSplatCrashReportListener): BugSplatSubscription {
   return { remove: () => {} };
 }
+
+/**
+ * Replay is not available on web. No-op.
+ */
+export function pauseReplay(): void {}
+
+/**
+ * Replay is not available on web. No-op.
+ */
+export function resumeReplay(): void {}
 
 /**
  * Trigger a test crash by throwing an unhandled error.

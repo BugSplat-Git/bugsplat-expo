@@ -16,6 +16,8 @@ class BugsplatExpoModule : Module() {
   // Every attachment path, passed to initBugSplat. After init, changes are also
   // forwarded to BugSplat.addAttachment / removeAttachment.
   private val attachments: MutableSet<String> = linkedSetOf()
+  // The attachments this module adds itself: the replay and the breadcrumbs.
+  private var recordings: List<String> = emptyList()
   @Volatile private var initialized = false
 
   private val currentActivity: Activity
@@ -27,6 +29,10 @@ class BugsplatExpoModule : Module() {
     // Declared so JS can subscribe on every platform. bugsplat-android has no
     // public upload callback, so nothing is emitted on Android.
     Events("onCrashReport")
+
+    OnCreate {
+      ReplayRecorder.reset()
+    }
 
     AsyncFunction("init") { database: String, application: String, version: String, options: Map<String, Any>? ->
       this@BugsplatExpoModule.database = database
@@ -51,6 +57,22 @@ class BugsplatExpoModule : Module() {
 
       // Run initBugSplat on the main thread — Crashpad handler setup requires it
       val activity = currentActivity
+      val replay = replayConfig(options?.get("replay"))
+      val breadcrumbs = options?.get("breadcrumbs") == true
+      synchronized(attachments) {
+        attachments.removeAll(recordings.toSet())
+        recordings = listOfNotNull(
+          if (replay != null) ReplayRecorder.prepare(activity) else null,
+          if (breadcrumbs) BreadcrumbFile.prepare(activity) else null
+        )
+        attachments.addAll(recordings)
+      }
+      if (replay == null) {
+        ReplayRecorder.disable(activity)
+      }
+      if (!breadcrumbs) {
+        BreadcrumbFile.disable(activity)
+      }
       val attrs = if (attributes.isNotEmpty()) HashMap(attributes) else null
       val attach = synchronized(attachments) { if (attachments.isNotEmpty()) attachments.toTypedArray() else null }
       val latch = java.util.concurrent.CountDownLatch(1)
@@ -83,6 +105,10 @@ class BugsplatExpoModule : Module() {
         sent.filterNot { it in attachments }.forEach { BugSplat.removeAttachment(it) }
         attachments.filterNot { it in sent }.forEach { BugSplat.addAttachment(it) }
         initialized = true
+      }
+
+      if (replay != null) {
+        ReplayRecorder.start(replay) { appContext.currentActivity }
       }
     }
 
@@ -125,6 +151,27 @@ class BugsplatExpoModule : Module() {
       }
     }
 
+    Function("pauseReplay") {
+      ReplayRecorder.pause()
+      Unit
+    }
+
+    Function("resumeReplay") {
+      ReplayRecorder.resume()
+    }
+
+    AsyncFunction("readReplay") {
+      ReplayRecorder.read()
+    }
+
+    Function("readBreadcrumbs") {
+      BreadcrumbFile.read()
+    }
+
+    Function("writeBreadcrumbs") { offset: Int, bytes: ByteArray ->
+      BreadcrumbFile.write(offset, bytes)
+    }
+
     Function("crash") {
       BugSplatBridge.crash()
     }
@@ -138,5 +185,18 @@ class BugsplatExpoModule : Module() {
         BugSplatBridge.hang()
       }
     }
+  }
+
+  /** The resolved options from `resolveReplay()` in src/replay.ts, or null when replay is off. */
+  private fun replayConfig(value: Any?): ReplayRing.Config? {
+    val options = value as? Map<*, *> ?: return null
+    fun int(key: String) = (options[key] as? Number)?.toInt()
+    return ReplayRing.Config(
+      slotCount = int("frameCount") ?: return null,
+      slotCapacity = int("slotCapacity") ?: return null,
+      intervalMs = int("intervalMs") ?: return null,
+      maxSize = int("maxSize") ?: return null,
+      sdkVersion = options["sdkVersion"] as? String ?: ""
+    )
   }
 }

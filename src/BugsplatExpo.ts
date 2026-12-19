@@ -1,6 +1,7 @@
 import 'expo-blob';
 import { File as ExpoFile } from 'expo-file-system';
 import { fetch as expoFetch } from 'expo/fetch';
+import { AppState } from 'react-native';
 import {
   type BugSplat,
   init as initReact,
@@ -17,9 +18,17 @@ import type {
   BugSplatSubscription,
 } from './BugsplatExpo.types';
 import BugsplatExpoModule from './BugsplatExpoModule';
+import { startBreadcrumbs, stopBreadcrumbs } from './breadcrumbs';
+import { startBreadcrumbSources, stopBreadcrumbSources } from './breadcrumbSources';
 import { describeEnvironment } from './environment';
 import { installNativeGlobalHandlers, setGlobalHandlersEnabled } from './globalHandlers';
 import { toNativePath, toNativePaths } from './paths';
+import { attachRecordings } from './recordings';
+import { compactReplay, resolveReplay, warnReplayUnavailable } from './replay';
+
+export { addBreadcrumb } from './breadcrumbs';
+
+const { version: SDK_VERSION } = require('../package.json') as { version: string };
 
 export const nativeAvailable = BugsplatExpoModule != null;
 
@@ -89,6 +98,29 @@ function withExpoFetchAttachments<T extends BugSplatPostOptions | undefined>(opt
   return { ...options, attachments: options.attachments.map(toExpoFetchAttachment) };
 }
 
+function watchForeground(listener: (foreground: boolean) => void): () => void {
+  let foreground = AppState.currentState !== 'background';
+  const subscription = AppState.addEventListener('change', (state) => {
+    // iOS goes through `inactive` on the way, and for things like Control Center.
+    const next = state === 'active' ? true : state === 'background' ? false : foreground;
+    if (next !== foreground) {
+      foreground = next;
+      listener(next);
+    }
+  });
+  return () => subscription.remove();
+}
+
+async function readReplay(): Promise<Uint8Array | null> {
+  try {
+    const recording = await BugsplatExpoModule!.readReplay();
+    return recording && compactReplay(recording);
+  } catch (e) {
+    console.warn('[@bugsplat/expo] Could not read the replay; reporting without it.', e);
+    return null;
+  }
+}
+
 /**
  * Initialize BugSplat crash reporting.
  * When native modules are available (dev client / production build), configures
@@ -107,10 +139,25 @@ export async function init(
   version: string,
   options?: BugSplatInitOptions
 ): Promise<void> {
+  const replay = resolveReplay(options?.replay);
+  const breadcrumbs = options?.breadcrumbs === true ? {} : options?.breadcrumbs || null;
+  if (breadcrumbs) {
+    // Before native init, which takes a moment, so nothing in between is missed.
+    startBreadcrumbSources(breadcrumbs, watchForeground);
+  } else {
+    stopBreadcrumbSources();
+    stopBreadcrumbs();
+  }
+
   if (nativeAvailable) {
-    const nativeOptions = options?.attachments
-      ? { ...options, attachments: toNativePaths(options.attachments) }
-      : options;
+    const { replay: _replay, breadcrumbs: _breadcrumbs, ...rest } = options ?? {};
+    const nativeOptions = options && {
+      ...rest,
+      ...(options.attachments && { attachments: toNativePaths(options.attachments) }),
+      // Left out when off: Android can't convert an undefined value.
+      ...(replay && { replay: { ...replay, sdkVersion: SDK_VERSION } }),
+      ...(breadcrumbs && { breadcrumbs: true }),
+    };
     await BugsplatExpoModule!.init(database, application, version, nativeOptions as Record<string, unknown>);
   } else {
     console.warn(
@@ -118,6 +165,13 @@ export async function init(
       'JS error reporting will use HTTP fallback. ' +
       'Use a development build to enable full native crash reporting.'
     );
+    if (replay) {
+      warnReplayUnavailable('without native modules (e.g. in Expo Go). Use a development build');
+    }
+  }
+
+  if (breadcrumbs) {
+    startBreadcrumbs(breadcrumbs, SDK_VERSION, BugsplatExpoModule ?? undefined);
   }
 
   initReact({ database, application, version })((client) => {
@@ -125,6 +179,13 @@ export async function init(
     client._fetch = expoFetch;
     jsClient = client;
     applyDefaults(client, options);
+    if (breadcrumbs || (replay && nativeAvailable)) {
+      attachRecordings(
+        client,
+        (filename, data) => toExpoFetchAttachment({ filename, data }),
+        replay && nativeAvailable ? readReplay : undefined
+      );
+    }
   });
 
   const enableGlobalHandlers = options?.enableGlobalErrorHandlers !== false;
@@ -266,6 +327,27 @@ export function addCrashReportListener(listener: BugSplatCrashReportListener): B
   return BugsplatExpoModule!.addListener('onCrashReport', (event) => {
     listener(event as BugSplatCrashReportEvent);
   });
+}
+
+/**
+ * Experimental. Stop taking replay screenshots, for example before a screen that shows passwords,
+ * account or payment details opens. Screenshots taken before the pause are kept. Can be called
+ * before {@link init}. No-op when replay is off and in Expo Go.
+ */
+export function pauseReplay(): void {
+  if (nativeAvailable) {
+    BugsplatExpoModule!.pauseReplay();
+  }
+}
+
+/**
+ * Experimental. Take replay screenshots again after {@link pauseReplay}, the first one a full
+ * interval from now. No-op when replay is off and in Expo Go.
+ */
+export function resumeReplay(): void {
+  if (nativeAvailable) {
+    BugsplatExpoModule!.resumeReplay();
+  }
 }
 
 /**

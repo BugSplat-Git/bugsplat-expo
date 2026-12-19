@@ -1,11 +1,14 @@
 import {
   addAttachment,
+  addBreadcrumb,
   addCrashReportListener,
   crash,
   hang,
   init,
   nativeAvailable,
+  pauseReplay,
   post,
+  resumeReplay,
 } from '@bugsplat/expo';
 import { version as SDK_VERSION } from '@bugsplat/expo/package.json';
 import { useCallback, useEffect, useState } from 'react';
@@ -18,6 +21,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
@@ -78,6 +82,15 @@ const crashDisabled = __DEV__ || !nativeAvailable;
 // hang() is a no-op on web (no native main thread to freeze; the web shim
 // just logs a warning), so disable the card there.
 const hangDisabled = Platform.OS === 'web';
+
+// The replay & breadcrumbs switch. `beforeAdd` reads it, so it lives outside React state.
+let recording = true;
+
+// Replay needs the native module, so web and Expo Go have breadcrumbs only.
+const RECORDING_NAME = nativeAvailable ? 'Replay & breadcrumbs' : 'Breadcrumbs';
+const RECORDING_HINT = nativeAvailable
+  ? 'Keeping the last screenshots and events'
+  : 'Keeping the latest events';
 
 const CARDS: Array<{
   key: ActivityType;
@@ -142,6 +155,7 @@ export default function App() {
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [statusText, setStatusText] = useState('Shake the device to send feedback anytime.');
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [recordingOn, setRecordingOn] = useState(recording);
   const [nowTick, setNowTick] = useState(Date.now());
 
   const refreshActivity = useCallback(async () => {
@@ -179,6 +193,12 @@ export default function App() {
       try {
         await init(DATABASE, APP_NAME, APP_VERSION, {
           attributes: { platform: Platform.OS },
+          // Experimental. Screenshots show everything in the app, so a real app
+          // pauses replay on screens with personal data.
+          replay: nativeAvailable,
+          // Experimental. Console messages are kept too, and can contain
+          // personal data. Nothing is kept while the switch is off.
+          breadcrumbs: { beforeAdd: () => (recording ? undefined : null) },
         });
         setConnected(true);
       } catch (e) {
@@ -272,6 +292,13 @@ export default function App() {
     await fire();
   }, []);
 
+  const onToggleRecording = useCallback((on: boolean) => {
+    recording = on;
+    setRecordingOn(on);
+    if (on) resumeReplay();
+    else pauseReplay();
+  }, []);
+
   const onFeedback = useCallback(() => {
     setFeedbackOpen(true);
   }, []);
@@ -340,7 +367,10 @@ export default function App() {
           {CARDS.map((card) => (
             <View key={card.key}>
               <Pressable
-                onPress={card.disabled ? undefined : handlers[card.key]}
+                onPress={() => {
+                  addBreadcrumb(`Tapped ${card.title}`, { category: 'ui' });
+                  handlers[card.key]();
+                }}
                 disabled={card.disabled}
                 style={({ pressed }) => [
                   styles.card,
@@ -359,6 +389,18 @@ export default function App() {
               )}
             </View>
           ))}
+
+          <View style={styles.card}>
+            <View style={styles.cardText}>
+              <Text style={styles.cardTitle}>{`${RECORDING_NAME} (experimental)`}</Text>
+              <Text style={styles.cardSubtitle}>{recordingOn ? RECORDING_HINT : 'Paused'}</Text>
+            </View>
+            <Switch
+              accessibilityLabel={`Record ${RECORDING_NAME.toLowerCase()}`}
+              value={recordingOn}
+              onValueChange={onToggleRecording}
+            />
+          </View>
 
           <View style={styles.recentCard}>
             <View style={styles.recentHeader}>

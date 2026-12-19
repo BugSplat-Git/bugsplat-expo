@@ -15,7 +15,15 @@ jest.mock('../BugsplatExpoModule', () => ({
   default: null,
 }));
 
+const mockAppStateListeners: ((state: string) => void)[] = [];
 jest.mock('react-native', () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: jest.fn((_type: string, listener: (state: string) => void) => {
+      mockAppStateListeners.push(listener);
+      return { remove: () => mockAppStateListeners.splice(mockAppStateListeners.indexOf(listener), 1) };
+    }),
+  },
   Platform: {
     OS: 'android',
     constants: {
@@ -61,6 +69,8 @@ import {
   removeAttribute,
   addAttachment,
   addCrashReportListener,
+  pauseReplay,
+  resumeReplay,
   crash,
   hang,
 } from '../BugsplatExpo';
@@ -75,6 +85,24 @@ describe('BugsplatExpo (Expo Go / JS fallback)', () => {
 
   afterEach(() => {
     warnSpy.mockRestore();
+  });
+
+  describe('replay', () => {
+    it('does nothing but warn once', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation();
+      await init('test-db', 'MyApp', '1.0.0', { replay: true });
+      await init('test-db', 'MyApp', '1.0.0', { replay: true });
+      expect(
+        warn.mock.calls.filter(([message]) => message.includes('Replay is not available without native modules'))
+      ).toHaveLength(1);
+      expect(() => {
+        pauseReplay();
+        resumeReplay();
+      }).not.toThrow();
+      await post(new Error('test'));
+      expect(mockBugSplatInstance.post.mock.calls[0][1]).toBeUndefined();
+      warn.mockRestore();
+    });
   });
 
   describe('init', () => {
