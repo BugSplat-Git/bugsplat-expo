@@ -1,47 +1,4 @@
-import BugSplat
 import UIKit
-
-/// Where recordings are kept: one folder per run, named by its BugSplat session ID. Crash and
-/// hang reports are built at the next launch, when a new run is already recording, so a report
-/// is given the file of its own session or none.
-enum ReplayStorage {
-  static let fileName = "replay.bsr"
-
-  private static var root: URL? {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-      .appendingPathComponent("BugsplatExpo/Replay", isDirectory: true)
-  }
-
-  static func file(forSession id: UUID) -> URL? {
-    root?.appendingPathComponent(id.uuidString, isDirectory: true).appendingPathComponent(fileName)
-  }
-
-  static func attachment(forSession id: UUID?) -> BugSplatAttachment? {
-    guard let id = id, let url = file(forSession: id), let data = try? Data(contentsOf: url) else {
-      return nil
-    }
-    return BugSplatAttachment(filename: fileName, attachmentData: data, contentType: "application/octet-stream")
-  }
-
-  /// Deletes the recordings of earlier runs. Call after `BugSplat.start()`, which copies the
-  /// attachments of every pending report.
-  static func removeAll(except id: UUID?) {
-    guard let root = root,
-          let runs = try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-    else { return }
-    for run in runs where run.lastPathComponent != id?.uuidString {
-      try? FileManager.default.removeItem(at: run)
-    }
-  }
-
-  static func prepareRoot() {
-    guard var root = root else { return }
-    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    var values = URLResourceValues()
-    values.isExcludedFromBackup = true
-    try? root.setResourceValues(values)
-  }
-}
 
 /// Takes a screenshot of the app every interval and keeps the latest in a `ReplayRing`.
 ///
@@ -62,7 +19,7 @@ final class ReplayRecorder {
   private var previous: Data?
 
   // Guarded by `lock`. `generation` changes on every pause, so a screenshot taken before a pause
-  // and still being encoded is dropped.
+  // and still being encoded is dropped, and a resume that a later pause overtook does nothing.
   private let lock = NSLock()
   private var paused = false
   private var generation = 0
@@ -70,8 +27,8 @@ final class ReplayRecorder {
   /// Call on the main thread.
   func start(_ config: ReplayRing.Config, sessionID: UUID) {
     if self.config != config {
-      guard let url = ReplayStorage.file(forSession: sessionID) else { return }
-      ReplayStorage.prepareRoot()
+      guard let url = SessionFiles.replay.file(forSession: sessionID) else { return }
+      SessionFiles.replay.prepareRoot()
       self.config = config
       let startMicros = Self.nowMicros()
       queue.async {
@@ -99,24 +56,31 @@ final class ReplayRecorder {
   /// Stops recording and forgets a pause. For a new JavaScript runtime, which hasn't called
   /// `init()` or `pauseReplay()` yet.
   func reset() {
-    setPaused(true)
-    setPaused(false)
+    let generation = pause()
     DispatchQueue.main.async {
       self.timer?.invalidate()
       self.timer = nil
+      _ = self.endPause(generation)
     }
   }
 
-  func pause() {
-    setPaused(true)
+  /// Returns the pause's generation, to pass to `endPause`.
+  func pause() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    paused = true
+    generation += 1
+    return generation
   }
 
   func resume() {
-    guard isPaused else { return }
-    setPaused(false)
-    // A full interval passes before the next screenshot.
+    lock.lock()
+    let generation = self.generation
+    lock.unlock()
+    // On the main thread, where the timer fires, so a full interval passes before the next
+    // screenshot.
     DispatchQueue.main.async {
-      if self.timer != nil {
+      if self.endPause(generation), self.timer != nil {
         self.restartTimer()
       }
     }
@@ -149,14 +113,14 @@ final class ReplayRecorder {
     let time = Self.nowMicros()
     busy = true
     queue.async {
-      self.store(image, time: time, slotCapacity: config.slotCapacity, generation: generation)
+      self.store(image, time: time, config: config, generation: generation)
       DispatchQueue.main.async { self.busy = false }
     }
   }
 
-  private func store(_ image: UIImage, time: Int64, slotCapacity: Int, generation: Int) {
+  private func store(_ image: UIImage, time: Int64, config: ReplayRing.Config, generation: Int) {
     guard var jpeg = image.jpegData(compressionQuality: 0.6) else { return }
-    if jpeg.count > slotCapacity {
+    if jpeg.count > config.slotCapacity {
       guard let smaller = image.jpegData(compressionQuality: 0.3) else { return }
       jpeg = smaller
     }
@@ -169,6 +133,13 @@ final class ReplayRecorder {
       NSLog("[BugsplatExpo] Replay stopped: %@", error.localizedDescription)
       ring?.close()
       ring = nil
+      DispatchQueue.main.async {
+        // Unless replay was started again with other options in the meantime.
+        guard self.config == config else { return }
+        self.timer?.invalidate()
+        self.timer = nil
+        self.config = nil
+      }
     }
   }
 
@@ -201,12 +172,6 @@ final class ReplayRecorder {
     }
   }
 
-  private var isPaused: Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    return paused
-  }
-
   /// Nil while paused.
   private var activeGeneration: Int? {
     lock.lock()
@@ -214,13 +179,13 @@ final class ReplayRecorder {
     return paused ? nil : generation
   }
 
-  private func setPaused(_ value: Bool) {
+  /// Returns false when nothing was paused, or when there was another pause after `generation`.
+  private func endPause(_ generation: Int) -> Bool {
     lock.lock()
     defer { lock.unlock() }
-    paused = value
-    if value {
-      generation += 1
-    }
+    guard paused, self.generation == generation else { return false }
+    paused = false
+    return true
   }
 
   private static func nowMicros() -> Int64 {

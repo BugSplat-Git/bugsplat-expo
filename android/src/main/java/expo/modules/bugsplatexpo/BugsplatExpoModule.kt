@@ -16,7 +16,8 @@ class BugsplatExpoModule : Module() {
   // Every attachment path, passed to initBugSplat. After init, changes are also
   // forwarded to BugSplat.addAttachment / removeAttachment.
   private val attachments: MutableSet<String> = linkedSetOf()
-  private var replayAttachment: String? = null
+  // The attachments this module adds itself: the replay and the breadcrumbs.
+  private var recordings: List<String> = emptyList()
   @Volatile private var initialized = false
 
   private val currentActivity: Activity
@@ -57,13 +58,20 @@ class BugsplatExpoModule : Module() {
       // Run initBugSplat on the main thread — Crashpad handler setup requires it
       val activity = currentActivity
       val replay = replayConfig(options?.get("replay"))
+      val breadcrumbs = options?.get("breadcrumbs") == true
       synchronized(attachments) {
-        replayAttachment?.let { attachments.remove(it) }
-        replayAttachment = replay?.let { ReplayRecorder.prepare(activity) }
-        replayAttachment?.let { attachments.add(it) }
+        attachments.removeAll(recordings.toSet())
+        recordings = listOfNotNull(
+          if (replay != null) ReplayRecorder.prepare(activity) else null,
+          if (breadcrumbs) BreadcrumbFile.prepare(activity) else null
+        )
+        attachments.addAll(recordings)
       }
       if (replay == null) {
         ReplayRecorder.disable(activity)
+      }
+      if (!breadcrumbs) {
+        BreadcrumbFile.disable(activity)
       }
       val attrs = if (attributes.isNotEmpty()) HashMap(attributes) else null
       val attach = synchronized(attachments) { if (attachments.isNotEmpty()) attachments.toTypedArray() else null }
@@ -145,6 +153,7 @@ class BugsplatExpoModule : Module() {
 
     Function("pauseReplay") {
       ReplayRecorder.pause()
+      Unit
     }
 
     Function("resumeReplay") {
@@ -153,6 +162,14 @@ class BugsplatExpoModule : Module() {
 
     AsyncFunction("readReplay") {
       ReplayRecorder.read()
+    }
+
+    Function("readBreadcrumbs") {
+      BreadcrumbFile.read()
+    }
+
+    Function("writeBreadcrumbs") { offset: Int, bytes: ByteArray ->
+      BreadcrumbFile.write(offset, bytes)
     }
 
     Function("crash") {

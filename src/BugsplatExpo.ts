@@ -1,6 +1,7 @@
 import 'expo-blob';
 import { File as ExpoFile } from 'expo-file-system';
 import { fetch as expoFetch } from 'expo/fetch';
+import { AppState } from 'react-native';
 import {
   type BugSplat,
   init as initReact,
@@ -17,10 +18,15 @@ import type {
   BugSplatSubscription,
 } from './BugsplatExpo.types';
 import BugsplatExpoModule from './BugsplatExpoModule';
+import { startBreadcrumbs, stopBreadcrumbs } from './breadcrumbs';
+import { startBreadcrumbSources, stopBreadcrumbSources } from './breadcrumbSources';
 import { describeEnvironment } from './environment';
 import { installNativeGlobalHandlers, setGlobalHandlersEnabled } from './globalHandlers';
 import { toNativePath, toNativePaths } from './paths';
-import { REPLAY_FILE, compactReplay, resolveReplay, warnReplayUnavailable } from './replay';
+import { attachRecordings } from './recordings';
+import { compactReplay, resolveReplay, warnReplayUnavailable } from './replay';
+
+export { addBreadcrumb } from './breadcrumbs';
 
 const { version: SDK_VERSION } = require('../package.json') as { version: string };
 
@@ -92,29 +98,27 @@ function withExpoFetchAttachments<T extends BugSplatPostOptions | undefined>(opt
   return { ...options, attachments: options.attachments.map(toExpoFetchAttachment) };
 }
 
-/**
- * Adds this run's recording to every error report the client posts, from `post()`, the global
- * handlers and `ErrorBoundary`. Feedback doesn't carry it, as in the other BugSplat SDKs.
- */
-function attachReplayToPosts(client: BugSplat): void {
-  const originalPost = client.post.bind(client);
-  client.post = async (error, options) => {
-    let replay: Uint8Array | null = null;
-    try {
-      const recording = await BugsplatExpoModule!.readReplay();
-      replay = recording && compactReplay(recording);
-    } catch (e) {
-      console.warn('[@bugsplat/expo] Could not read the replay; reporting without it.', e);
+function watchForeground(listener: (foreground: boolean) => void): () => void {
+  let foreground = AppState.currentState !== 'background';
+  const subscription = AppState.addEventListener('change', (state) => {
+    // iOS goes through `inactive` on the way, and for things like Control Center.
+    const next = state === 'active' ? true : state === 'background' ? false : foreground;
+    if (next !== foreground) {
+      foreground = next;
+      listener(next);
     }
-    if (!replay) {
-      return originalPost(error, options);
-    }
-    const attachment = toExpoFetchAttachment({ filename: REPLAY_FILE, data: replay });
-    return originalPost(error, {
-      ...options,
-      attachments: [...(options?.attachments ?? []), attachment],
-    });
-  };
+  });
+  return () => subscription.remove();
+}
+
+async function readReplay(): Promise<Uint8Array | null> {
+  try {
+    const recording = await BugsplatExpoModule!.readReplay();
+    return recording && compactReplay(recording);
+  } catch (e) {
+    console.warn('[@bugsplat/expo] Could not read the replay; reporting without it.', e);
+    return null;
+  }
 }
 
 /**
@@ -136,13 +140,23 @@ export async function init(
   options?: BugSplatInitOptions
 ): Promise<void> {
   const replay = resolveReplay(options?.replay);
+  const breadcrumbs = options?.breadcrumbs === true ? {} : options?.breadcrumbs || null;
+  if (breadcrumbs) {
+    // Before native init, which takes a moment, so nothing in between is missed.
+    startBreadcrumbSources(breadcrumbs, watchForeground);
+  } else {
+    stopBreadcrumbSources();
+    stopBreadcrumbs();
+  }
+
   if (nativeAvailable) {
-    const { replay: _replay, ...rest } = options ?? {};
+    const { replay: _replay, breadcrumbs: _breadcrumbs, ...rest } = options ?? {};
     const nativeOptions = options && {
       ...rest,
       ...(options.attachments && { attachments: toNativePaths(options.attachments) }),
       // Left out when off: Android can't convert an undefined value.
       ...(replay && { replay: { ...replay, sdkVersion: SDK_VERSION } }),
+      ...(breadcrumbs && { breadcrumbs: true }),
     };
     await BugsplatExpoModule!.init(database, application, version, nativeOptions as Record<string, unknown>);
   } else {
@@ -156,13 +170,21 @@ export async function init(
     }
   }
 
+  if (breadcrumbs) {
+    startBreadcrumbs(breadcrumbs, SDK_VERSION, BugsplatExpoModule ?? undefined);
+  }
+
   initReact({ database, application, version })((client) => {
     // @ts-expect-error -- accessing private _fetch to inject expo/fetch
     client._fetch = expoFetch;
     jsClient = client;
     applyDefaults(client, options);
-    if (replay && nativeAvailable) {
-      attachReplayToPosts(client);
+    if (breadcrumbs || (replay && nativeAvailable)) {
+      attachRecordings(
+        client,
+        (filename, data) => toExpoFetchAttachment({ filename, data }),
+        replay && nativeAvailable ? readReplay : undefined
+      );
     }
   });
 

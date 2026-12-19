@@ -26,6 +26,51 @@ export interface BugSplatReplayOptions {
   maxSize?: number;
 }
 
+export type BugSplatBreadcrumbLevel = 'debug' | 'info' | 'warning' | 'error' | 'fatal';
+
+export type BugSplatBreadcrumbData = Record<string, string | number | boolean>;
+
+export interface BugSplatBreadcrumbOptions {
+  /** A short tag such as `navigation`, `ui` or `network`. Default `default`. */
+  category?: string;
+  /** Default `info`. */
+  level?: BugSplatBreadcrumbLevel;
+  data?: BugSplatBreadcrumbData;
+}
+
+/** A breadcrumb as `beforeAdd` sees it. */
+export interface BugSplatBreadcrumb {
+  /** Unix milliseconds. Changing it has no effect. */
+  timeMs: number;
+  level: BugSplatBreadcrumbLevel;
+  category: string;
+  message: string;
+  data?: BugSplatBreadcrumbData;
+}
+
+/**
+ * What breadcrumbs keep. Experimental: these options and the `breadcrumbs.bsb` format may change
+ * in a minor release.
+ */
+export interface BugSplatBreadcrumbsOptions {
+  /** The breadcrumbs the SDK adds by itself, each on by default once breadcrumbs are on. */
+  automatic?: {
+    /** The app goes to the background or returns to the foreground. */
+    lifecycle?: boolean;
+    /** `fetch()` and `XMLHttpRequest` calls that fail or return a status of 400 or more. */
+    network?: boolean;
+    /** Console messages from `logLevel` up, which can contain personal data. */
+    console?: boolean;
+  };
+  /** The lowest level of console message to keep. Default `warning`. */
+  logLevel?: BugSplatBreadcrumbLevel;
+  /**
+   * Change a breadcrumb, or return `null` to drop it. Return nothing to keep it as it is. A
+   * breadcrumb is dropped if this throws.
+   */
+  beforeAdd?: (breadcrumb: BugSplatBreadcrumb) => BugSplatBreadcrumb | null | undefined | void;
+}
+
 /**
  * Options for initializing BugSplat.
  */
@@ -79,6 +124,15 @@ export interface BugSplatInitOptions {
    * what people type. Call `pauseReplay()` before a private screen opens.
    */
   replay?: boolean | BugSplatReplayOptions;
+  /**
+   * Experimental, default `false`. Keep the latest 256 breadcrumbs and attach them to reports: the
+   * ones your app adds with `addBreadcrumb()`, and those the SDK adds for console warnings and
+   * errors, failed requests, and the app going to the background.
+   *
+   * Breadcrumbs can contain personal data, console messages above all. `beforeAdd` can change or
+   * drop any of them.
+   */
+  breadcrumbs?: boolean | BugSplatBreadcrumbsOptions;
 }
 
 /**

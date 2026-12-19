@@ -1,5 +1,6 @@
 import {
   addAttachment,
+  addBreadcrumb,
   addCrashReportListener,
   crash,
   hang,
@@ -82,6 +83,15 @@ const crashDisabled = __DEV__ || !nativeAvailable;
 // just logs a warning), so disable the card there.
 const hangDisabled = Platform.OS === 'web';
 
+// The replay & breadcrumbs switch. `beforeAdd` reads it, so it lives outside React state.
+let recording = true;
+
+// Replay needs the native module, so web and Expo Go have breadcrumbs only.
+const RECORDING_NAME = nativeAvailable ? 'Replay & breadcrumbs' : 'Breadcrumbs';
+const RECORDING_HINT = nativeAvailable
+  ? 'Keeping the last screenshots and events'
+  : 'Keeping the latest events';
+
 const CARDS: Array<{
   key: ActivityType;
   icon: ReturnType<typeof require>;
@@ -145,7 +155,7 @@ export default function App() {
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
   const [statusText, setStatusText] = useState('Shake the device to send feedback anytime.');
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [replayOn, setReplayOn] = useState(true);
+  const [recordingOn, setRecordingOn] = useState(recording);
   const [nowTick, setNowTick] = useState(Date.now());
 
   const refreshActivity = useCallback(async () => {
@@ -186,6 +196,9 @@ export default function App() {
           // Experimental. Screenshots show everything in the app, so a real app
           // pauses replay on screens with personal data.
           replay: nativeAvailable,
+          // Experimental. Console messages are kept too, and can contain
+          // personal data. Nothing is kept while the switch is off.
+          breadcrumbs: { beforeAdd: () => (recording ? undefined : null) },
         });
         setConnected(true);
       } catch (e) {
@@ -279,8 +292,9 @@ export default function App() {
     await fire();
   }, []);
 
-  const onToggleReplay = useCallback((on: boolean) => {
-    setReplayOn(on);
+  const onToggleRecording = useCallback((on: boolean) => {
+    recording = on;
+    setRecordingOn(on);
     if (on) resumeReplay();
     else pauseReplay();
   }, []);
@@ -353,7 +367,10 @@ export default function App() {
           {CARDS.map((card) => (
             <View key={card.key}>
               <Pressable
-                onPress={card.disabled ? undefined : handlers[card.key]}
+                onPress={() => {
+                  addBreadcrumb(`Tapped ${card.title}`, { category: 'ui' });
+                  handlers[card.key]();
+                }}
                 disabled={card.disabled}
                 style={({ pressed }) => [
                   styles.card,
@@ -373,21 +390,17 @@ export default function App() {
             </View>
           ))}
 
-          {nativeAvailable && (
-            <View style={styles.card}>
-              <View style={styles.cardText}>
-                <Text style={styles.cardTitle}>Replay (experimental)</Text>
-                <Text style={styles.cardSubtitle}>
-                  {replayOn ? 'Taking a screenshot every second' : 'Paused'}
-                </Text>
-              </View>
-              <Switch
-                accessibilityLabel="Record replay"
-                value={replayOn}
-                onValueChange={onToggleReplay}
-              />
+          <View style={styles.card}>
+            <View style={styles.cardText}>
+              <Text style={styles.cardTitle}>{`${RECORDING_NAME} (experimental)`}</Text>
+              <Text style={styles.cardSubtitle}>{recordingOn ? RECORDING_HINT : 'Paused'}</Text>
             </View>
-          )}
+            <Switch
+              accessibilityLabel={`Record ${RECORDING_NAME.toLowerCase()}`}
+              value={recordingOn}
+              onValueChange={onToggleRecording}
+            />
+          </View>
 
           <View style={styles.recentCard}>
             <View style={styles.recentHeader}>

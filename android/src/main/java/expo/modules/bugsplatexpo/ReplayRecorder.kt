@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -17,56 +16,8 @@ import android.view.Window
 import android.view.WindowManager
 import com.facebook.react.views.modal.ReactModalHostView
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.UUID
 import java.util.concurrent.FutureTask
-
-/**
- * Where recordings are kept: one folder per run, named by its start time, in the app's no-backup
- * folder.
- *
- * On Android 12 and later, bugsplat-android sends a native crash at the next launch. It reads the
- * attachment paths the crashed run registered, or the current run's when it can't tell which run
- * crashed. So a run records into its `live` folder and registers the path one level up, where
- * there is no file until a later launch moves it there. The current run's recording can then
- * never go out with an earlier crash.
- */
-internal object ReplayStorage {
-  const val FILE_NAME = "replay.bsr"
-
-  /** A report that can't be sent is tried again at later launches, so a few runs are kept. */
-  private const val MAX_EARLIER_RUNS = 5
-
-  private val sentAtNextLaunch = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
-  class Run(folder: File) {
-    private val file = File(folder, FILE_NAME)
-    val live = File(folder, "live/$FILE_NAME")
-
-    /** The path to attach to native crashes. Crashpad (Android 11 and earlier) reads it at crash time. */
-    val attachmentPath: String = (if (sentAtNextLaunch) file else live).path
-
-    fun finish() {
-      if (live.isFile) live.renameTo(file)
-    }
-  }
-
-  private fun root(context: Context) = File(context.noBackupFilesDir, "bugsplat-expo/replay")
-
-  /** Call once per process, before bugsplat-android starts. */
-  fun newRun(context: Context): Run {
-    val root = root(context)
-    val earlier = root.listFiles().orEmpty().sortedByDescending { it.name }
-    val keep = if (sentAtNextLaunch) MAX_EARLIER_RUNS else 0
-    earlier.take(keep).forEach { Run(it).finish() }
-    earlier.drop(keep).forEach { it.deleteRecursively() }
-    return Run(File(root, System.currentTimeMillis().toString()))
-  }
-
-  fun removeAll(context: Context) {
-    root(context).deleteRecursively()
-  }
-}
 
 /**
  * Takes a screenshot of the app every interval and keeps the latest in a [ReplayRing].
@@ -86,7 +37,7 @@ internal object ReplayRecorder {
   }
 
   /** Set while replay is on. The worker thread is only started then. */
-  private var run: ReplayStorage.Run? = null
+  private var run: RunFiles.Run? = null
 
   // Worker thread only.
   private var activity: () -> Activity? = { null }
@@ -97,7 +48,7 @@ internal object ReplayRecorder {
   private var busy = false
 
   // `generation` changes on every pause, so a screenshot taken before a pause and still being
-  // encoded is dropped.
+  // encoded is dropped, and a resume that a later pause overtook does nothing.
   private val lock = Any()
   private var paused = false
   private var generation = 0
@@ -105,7 +56,7 @@ internal object ReplayRecorder {
   /** Returns the path to attach to native crashes. Call before bugsplat-android starts. */
   @Synchronized
   fun prepare(context: Context): String {
-    val current = run ?: ReplayStorage.newRun(context).also { run = it }
+    val current = run ?: RunFiles.replay.newRun(context).also { run = it }
     return current.attachmentPath
   }
 
@@ -122,7 +73,7 @@ internal object ReplayRecorder {
         config = null
       }
     }
-    ReplayStorage.removeAll(context)
+    RunFiles.replay.removeAll(context)
   }
 
   @Synchronized
@@ -148,33 +99,41 @@ internal object ReplayRecorder {
    */
   @Synchronized
   fun reset() {
-    synchronized(lock) {
-      paused = false
-      generation++
+    val generation = pause()
+    if (run == null) {
+      endPause(generation)
+      return
     }
-    if (run == null) return
     worker.post {
       recording = false
       worker.removeCallbacks(tick)
+      endPause(generation)
     }
   }
 
-  fun pause() {
-    synchronized(lock) {
-      paused = true
-      generation++
-    }
+  /** Returns the pause's generation, to pass to [endPause]. */
+  fun pause(): Int = synchronized(lock) {
+    paused = true
+    ++generation
   }
 
   @Synchronized
   fun resume() {
-    synchronized(lock) {
-      if (!paused) return
-      paused = false
+    val generation = synchronized(lock) { generation }
+    if (run == null) {
+      endPause(generation)
+      return
     }
-    if (run == null) return
-    // A full interval passes before the next screenshot.
-    worker.post { if (recording) restartTimer() }
+    // On the worker thread, where the timer fires, so a full interval passes before the next
+    // screenshot.
+    worker.post { if (endPause(generation) && recording) restartTimer() }
+  }
+
+  /** Returns false when nothing was paused, or when there was another pause after [pausedAt]. */
+  private fun endPause(pausedAt: Int): Boolean = synchronized(lock) {
+    if (!paused || generation != pausedAt) return false
+    paused = false
+    true
   }
 
   /** This run's recording, or null before its first frame. */
@@ -325,6 +284,7 @@ internal object ReplayRecorder {
     } catch (e: java.io.IOException) {
       Log.w(TAG, "Replay stopped", e)
       ring = null
+      config = null
       recording = false
       worker.removeCallbacks(tick)
     }

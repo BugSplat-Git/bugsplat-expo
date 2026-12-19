@@ -225,6 +225,62 @@ A replay adds about 25 KB per screenshot to a report, or about 500 KB with the d
 
 Replay does nothing in Expo Go and on web, apart from logging one warning. A web page can't take a screenshot of itself without asking the user for permission.
 
+### Breadcrumbs (experimental)
+
+> **Breadcrumbs can contain personal data.** Your app's console warnings and errors are kept too, with whatever your app logs in them. Breadcrumbs are off by default. Use `beforeAdd` to change or drop entries, or turn off console messages.
+
+Breadcrumbs are a timeline of what happened before a crash: messages your app adds, and a few the SDK adds. With `breadcrumbs: true`, the SDK keeps the latest 256 and attaches them to reports as one file, `breadcrumbs.bsb`. BugSplat shows them on the Crash page. Nothing is uploaded unless a report is sent. Breadcrumbs work with or without replay, on iOS, Android, and web, and in Expo Go.
+
+```typescript
+import { addBreadcrumb, init } from '@bugsplat/expo';
+
+await init('your-database', 'YourApp', '1.0.0', { breadcrumbs: true });
+
+addBreadcrumb('Opened settings', { category: 'ui', data: { tab: 'privacy' } });
+```
+
+The second argument is optional. `category` is a short tag (default `default`), `level` is `debug`, `info`, `warning`, `error`, or `fatal` (default `info`), and `data` holds strings, numbers, and booleans. An entry that equals the one before it adds to that entry's repeat count. Entries added before `init()` are kept if it turns breadcrumbs on.
+
+The SDK adds these by itself:
+
+| Breadcrumb | Category | Switch in `automatic` |
+|------------|----------|-----------------------|
+| The app goes to the background or returns to the foreground | `lifecycle` | `lifecycle` |
+| A `fetch()` or `XMLHttpRequest` call fails, or returns a status of 400 or more. It has the method, the status, and the URL without credentials and query string, never headers or bodies | `network` | `network` |
+| `console.warn()` and `console.error()` | `log` | `console` |
+
+Calls made with `fetch` imported from `expo/fetch` are not recorded. The global `fetch` is.
+
+Breadcrumbs are experimental: the options and the file format may change in a minor release. To change what is kept, pass an object in place of `true`:
+
+```typescript
+await init('your-database', 'YourApp', '1.0.0', {
+  breadcrumbs: {
+    automatic: { console: false },
+    beforeAdd: (breadcrumb) => {
+      if (breadcrumb.category === 'chat') return null; // drop it
+      breadcrumb.message = breadcrumb.message.replace(/\S+@\S+/g, '[email]');
+      return breadcrumb;
+    },
+  },
+});
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `automatic` | All on | `lifecycle`, `network`, and `console`: set one to `false` to turn it off |
+| `logLevel` | `'warning'` | The lowest console level to keep. `'info'` adds `console.log()` and `console.info()` |
+| `beforeAdd` | None | Called with every breadcrumb. Change it, or return `null` to drop it. A breadcrumb is dropped if this throws |
+
+| Report | Carries the breadcrumbs |
+|--------|-------------------------|
+| iOS native crashes and fatal hangs | Yes, from the run that crashed |
+| Android native crashes | Yes, from the run that crashed |
+| `post()`, uncaught errors, promise rejections, `ErrorBoundary`, and `postFeedback()` | Yes |
+| Android ANRs | No |
+
+On iOS and Android, each entry is on disk before `addBreadcrumb()` returns, so one added right before a native crash is in the report. The file takes 512 KB on the device. A category can be up to 64 bytes, and the category, message, and data up to 2,008 bytes together: a longer message is cut, and data that doesn't fit is left out. An earlier run's file is deleted at a later launch, or at the next launch if breadcrumbs are off.
+
 ### Crash Report Upload Events
 
 ```typescript
@@ -455,6 +511,7 @@ Initialize BugSplat crash reporting. Must be called before other functions.
 - `description?: string` - Default description
 - `enableGlobalErrorHandlers?: boolean` - Report uncaught JS errors and unhandled promise rejections (default: true)
 - `replay?: boolean | BugSplatReplayOptions` - Experimental. Attach the last screenshots before a crash, which can contain personal data (iOS and Android, default: false). See [Replay](#replay-experimental)
+- `breadcrumbs?: boolean | BugSplatBreadcrumbsOptions` - Experimental. Attach the latest breadcrumbs, which can contain personal data (default: false). See [Breadcrumbs](#breadcrumbs-experimental)
 
 ### `post(error, options?)`
 
@@ -487,6 +544,14 @@ Add or remove a file to attach to native crash reports (iOS and Android). No-op 
 ### `addCrashReportListener(listener)`
 
 Listen for native crash report uploads (iOS only). Returns a subscription with `remove()`.
+
+### `addBreadcrumb(message, options?)`
+
+Experimental. Leave a breadcrumb for the next report. Does nothing while breadcrumbs are off.
+
+- `options.category?: string` - A short tag such as `navigation`, `ui`, or `network` (default: `default`)
+- `options.level?: 'debug' | 'info' | 'warning' | 'error' | 'fatal'` - Default: `info`
+- `options.data?: Record<string, string | number | boolean>`
 
 ### `pauseReplay()` / `resumeReplay()`
 

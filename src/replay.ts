@@ -1,4 +1,5 @@
 import type { BugSplatReplayOptions } from './BugsplatExpo.types';
+import { crc32 } from './crc32';
 
 /** The name BugSplat looks for among a report's files. */
 export const REPLAY_FILE = 'replay.bsr';
@@ -54,18 +55,6 @@ export function warnReplayUnavailable(where: string): void {
   }
   warned = true;
   console.warn(`[@bugsplat/expo] Replay is not available ${where}. Reports are sent without it.`);
-}
-
-/** CRC-32, as in zlib. */
-export function crc32(data: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (const byte of data) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit++) {
-      crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
 }
 
 /**

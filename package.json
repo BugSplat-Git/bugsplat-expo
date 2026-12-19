@@ -79,7 +79,8 @@
     },
     "testPathIgnorePatterns": [
       "/node_modules/",
-      "/build/"
+      "/build/",
+      "/__tests__/helpers/"
     ],
     "moduleFileExtensions": [
       "ts",

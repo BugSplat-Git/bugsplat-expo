@@ -138,8 +138,10 @@ class BugsplatDelegate: NSObject, BugSplatDelegate {
   @objc(attachmentsForBugSplat:sessionID:)
   func attachments(for bugSplat: BugSplat, sessionID: UUID?) -> [BugSplatAttachment] {
     var attachments = attachmentStore.attachments(forSession: sessionID)
-    if let replay = ReplayStorage.attachment(forSession: sessionID) {
-      attachments.append(replay)
+    for files in [SessionFiles.replay, SessionFiles.breadcrumbs] {
+      if let attachment = files.attachment(forSession: sessionID) {
+        attachments.append(attachment)
+      }
     }
     return attachments
   }
@@ -239,11 +241,20 @@ public class BugsplatExpoModule: Module {
       self.attachmentStore.beginSession(bs.sessionID)
 
       if let replay = ReplayRing.Config(options?["replay"] as? [String: Any]) {
-        ReplayStorage.removeAll(except: bs.sessionID)
+        SessionFiles.replay.removeAll(except: bs.sessionID)
         ReplayRecorder.shared.start(replay, sessionID: bs.sessionID)
       } else {
         ReplayRecorder.shared.disable()
-        ReplayStorage.removeAll(except: nil)
+        SessionFiles.replay.removeAll(except: nil)
+      }
+
+      if options?["breadcrumbs"] as? Bool == true {
+        SessionFiles.breadcrumbs.removeAll(except: bs.sessionID)
+        SessionFiles.breadcrumbs.prepareRoot()
+        BreadcrumbFile.shared.open(SessionFiles.breadcrumbs.file(forSession: bs.sessionID))
+      } else {
+        BreadcrumbFile.shared.close()
+        SessionFiles.breadcrumbs.removeAll(except: nil)
       }
     }
     // BugSplat-Apple's start() records the calling thread as the main thread for hang
@@ -276,7 +287,7 @@ public class BugsplatExpoModule: Module {
     }
 
     Function("pauseReplay") {
-      ReplayRecorder.shared.pause()
+      _ = ReplayRecorder.shared.pause()
     }
 
     Function("resumeReplay") {
@@ -285,6 +296,14 @@ public class BugsplatExpoModule: Module {
 
     AsyncFunction("readReplay") { () -> Data? in
       return ReplayRecorder.shared.read()
+    }
+
+    Function("readBreadcrumbs") { () -> Data? in
+      return BreadcrumbFile.shared.read()
+    }
+
+    Function("writeBreadcrumbs") { (offset: Int, bytes: Data) in
+      BreadcrumbFile.shared.write(bytes, at: offset)
     }
 
     Function("crash") {

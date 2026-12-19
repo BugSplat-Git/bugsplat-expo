@@ -15,7 +15,15 @@ jest.mock('../BugsplatExpoModule', () => ({
   default: null,
 }));
 
+const mockAppStateListeners: ((state: string) => void)[] = [];
 jest.mock('react-native', () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: jest.fn((_type: string, listener: (state: string) => void) => {
+      mockAppStateListeners.push(listener);
+      return { remove: () => mockAppStateListeners.splice(mockAppStateListeners.indexOf(listener), 1) };
+    }),
+  },
   Platform: {
     OS: 'android',
     constants: {

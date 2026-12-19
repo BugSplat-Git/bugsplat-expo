@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { compactReplay, crc32, resolveReplay } from '../replay';
+import { crc32 } from '../crc32';
+import { compactReplay, resolveReplay } from '../replay';
 
 interface Frame {
   seq: number;

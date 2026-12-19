@@ -22,6 +22,8 @@ const mockModule = {
   pauseReplay: jest.fn(),
   resumeReplay: jest.fn(),
   readReplay: jest.fn(),
+  readBreadcrumbs: jest.fn().mockReturnValue(null),
+  writeBreadcrumbs: jest.fn(),
   crash: jest.fn(),
   hang: jest.fn(),
 };
@@ -53,7 +55,15 @@ jest.mock('../BugsplatExpoModule', () => ({
   default: mockModule,
 }));
 
+const mockAppStateListeners: ((state: string) => void)[] = [];
 jest.mock('react-native', () => ({
+  AppState: {
+    currentState: 'active',
+    addEventListener: jest.fn((_type: string, listener: (state: string) => void) => {
+      mockAppStateListeners.push(listener);
+      return { remove: () => mockAppStateListeners.splice(mockAppStateListeners.indexOf(listener), 1) };
+    }),
+  },
   Platform: {
     OS: 'ios',
     constants: {
@@ -97,6 +107,7 @@ import {
   addAttachment,
   removeAttachment,
   addCrashReportListener,
+  addBreadcrumb,
   pauseReplay,
   resumeReplay,
   crash,
@@ -105,6 +116,7 @@ import {
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { compactReplay } from '../replay';
+import { readBsb } from './helpers/readBsb';
 import { FATAL_REPORT_TIMEOUT_MS } from '../globalHandlers';
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -694,6 +706,81 @@ describe('BugsplatExpo (native)', () => {
       expect(mockModule.pauseReplay).toHaveBeenCalledTimes(1);
       resumeReplay();
       expect(mockModule.resumeReplay).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('breadcrumbs', () => {
+    const { post: clientPost, postFeedback: clientPostFeedback } = mockBugSplatInstance;
+
+    afterEach(async () => {
+      Object.assign(mockBugSplatInstance, { post: clientPost, postFeedback: clientPostFeedback });
+      await init('test-db', 'MyApp', '1.0.0');
+    });
+
+    async function attached(fn: jest.Mock) {
+      const attachments = fn.mock.calls[0][1]?.attachments ?? [];
+      const file = attachments.find((a: { filename: string }) => a.filename === 'breadcrumbs.bsb');
+      return file && readBsb(await file.data.bytes()).entries.map((e) => e.message);
+    }
+
+    it('is off by default', async () => {
+      const error = console.error;
+      await init('test-db', 'MyApp', '1.0.0', { userName: 'fred' });
+      expect(mockModule.init.mock.calls[0][3]).not.toHaveProperty('breadcrumbs');
+      expect(console.error).toBe(error);
+      addBreadcrumb('off');
+      await post(new Error('test'));
+      expect(mockModule.writeBreadcrumbs).not.toHaveBeenCalled();
+      expect(clientPost.mock.calls[0][1]).toBeUndefined();
+    });
+
+    it('tells native, without the functions in the options, and writes there', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { breadcrumbs: { beforeAdd: (b) => b } });
+      expect(mockModule.init.mock.calls[0][3]).toEqual({ breadcrumbs: true });
+      addBreadcrumb('Opened settings');
+      expect(mockModule.writeBreadcrumbs).toHaveBeenCalledTimes(1);
+      addBreadcrumb('Closed settings');
+      expect(mockModule.writeBreadcrumbs.mock.calls.map(([offset, bytes]) => [offset, bytes.length])).toEqual([
+        [0, 524_480],
+        [192 + 2048, 2048],
+        [148, 4],
+      ]);
+    });
+
+    it('attaches them to errors and to feedback, without replay', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { breadcrumbs: true });
+      addBreadcrumb('Opened settings');
+      await post(new Error('test'));
+      await postFeedback('Bug');
+      expect(await attached(clientPost)).toEqual(['Opened settings']);
+      expect(await attached(clientPostFeedback)).toEqual(['Opened settings']);
+      expect(mockModule.readReplay).not.toHaveBeenCalled();
+    });
+
+    it('attaches both the replay and the breadcrumbs when both are on', async () => {
+      mockModule.readReplay.mockResolvedValueOnce(
+        new Uint8Array(readFileSync(join(__dirname, 'fixtures/native-writer.bsr')))
+      );
+      await init('test-db', 'MyApp', '1.0.0', { breadcrumbs: true, replay: true });
+      addBreadcrumb('Opened settings');
+      await post(new Error('test'));
+      expect(clientPost.mock.calls[0][1].attachments.map((a: { filename: string }) => a.filename)).toEqual([
+        'replay.bsr',
+        'breadcrumbs.bsb',
+      ]);
+    });
+
+    it('records changes between foreground and background only', async () => {
+      await init('test-db', 'MyApp', '1.0.0', { breadcrumbs: true });
+      await init('test-db', 'MyApp', '1.0.0', { breadcrumbs: true });
+      Object.assign(mockBugSplatInstance, { post: clientPost });
+      await init('test-db', 'MyApp', '1.0.0', { breadcrumbs: true });
+      expect(mockAppStateListeners).toHaveLength(1);
+      for (const state of ['inactive', 'active', 'inactive', 'background', 'active']) {
+        mockAppStateListeners[0]!(state);
+      }
+      await post(new Error('test'));
+      expect(await attached(clientPost)).toEqual(['App in the background', 'App in the foreground']);
     });
   });
 
